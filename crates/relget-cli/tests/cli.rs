@@ -294,47 +294,13 @@ fn upgrade_and_remove_round_trip_with_an_injected_dnf5() {
         return;
     }
 
-    let Some(rpm_path) = find_cached_rpm_not_installed() else {
+    let Some(server) = rpm_server() else {
         eprintln!("skipping: no cached, not-installed rpm found");
         return;
     };
 
-    let rpm_bytes = std::fs::read(&rpm_path).unwrap();
-    let digest = relget_core::rpm::sha256_file(&rpm_path).unwrap();
-    let size = rpm_bytes.len();
-    let arch = host_arch();
-
-    let server = MockServer::start_with(move |url| {
-        let body = format!(
-            r#"[
-  {{
-    "tag_name": "v9.0.0",
-    "name": "9.0.0",
-    "published_at": "2026-05-01T00:00:00Z",
-    "draft": false,
-    "prerelease": false,
-    "assets": [
-      {{
-        "name": "tool-9.0.0-1.{arch}.rpm",
-        "browser_download_url": "{url}/tool.rpm",
-        "size": {size},
-        "digest": "sha256:{digest}"
-      }}
-    ]
-  }}
-]"#
-        );
-        vec![Response::ok(body), Response::bytes(rpm_bytes)]
-    });
-
     let env = TestEnv::new();
-    let bin = env.directory.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let dnf = bin.join("dnf5");
-    write_script(
-        &dnf,
-        "#!/bin/sh\ncase \"$*\" in\n  *install*--assumeno*) echo 'Transaction Summary:'; echo ' Installing: 1 package'; exit 1 ;;\n  *remove*--assumeno*) echo 'Transaction Summary:'; echo ' Removing: 1 package'; exit 1 ;;\n  *install*) echo 'Transaction ID: 42'; exit 0 ;;\n  *remove*) echo 'Transaction ID: 43'; exit 0 ;;\n  *) exit 0 ;;\nesac\n",
-    );
+    let dnf = write_fake_dnf(&env, FULL_DNF_SCRIPT);
 
     let output = run(env.command().args(["add", "github:owner/repo"]));
     assert!(output.status.success(), "{}", stderr(&output));
@@ -365,6 +331,136 @@ fn upgrade_and_remove_round_trip_with_an_injected_dnf5() {
 
     let state = State::open(env.database()).unwrap();
     assert!(state.get_app("github:owner/repo").unwrap().is_none());
+}
+
+#[test]
+fn install_success_tracks_the_new_source() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let Some(server) = rpm_server() else {
+        eprintln!("skipping: no cached, not-installed rpm found");
+        return;
+    };
+    let env = TestEnv::new();
+    let dnf = write_fake_dnf(&env, FULL_DNF_SCRIPT);
+
+    let output = run(env
+        .command()
+        .env("RELGET_GITHUB_API", &server.url)
+        .env("RELGET_DNF5", &dnf)
+        .env("RELGET_DNF5_ESCALATE", "0")
+        .args(["install", "github:owner/repo", "--yes"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("complete"), "{}", stdout(&output));
+
+    let state = State::open(env.database()).unwrap();
+    let app = state.get_app("github:owner/repo").unwrap().unwrap();
+    assert!(app.package_name.is_some());
+    assert!(app.installed_evr.is_some());
+}
+
+#[test]
+fn install_decline_rolls_back_the_new_source() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let Some(server) = rpm_server() else {
+        eprintln!("skipping: no cached, not-installed rpm found");
+        return;
+    };
+    let env = TestEnv::new();
+    let dnf = write_fake_dnf(&env, PREVIEW_ONLY_DNF_SCRIPT);
+
+    let output = run(env
+        .command()
+        .env("RELGET_GITHUB_API", &server.url)
+        .env("RELGET_DNF5", &dnf)
+        .env("RELGET_DNF5_ESCALATE", "0")
+        .args(["install", "github:owner/repo"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("removed tracking"),
+        "{}",
+        stdout(&output)
+    );
+
+    let list = run(env.command().args(["list", "--json"]));
+    let apps: serde_json::Value = serde_json::from_str(&stdout(&list)).unwrap();
+    assert!(apps.as_array().unwrap().is_empty());
+}
+
+#[test]
+fn install_failure_rolls_back_the_new_source() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let env = TestEnv::new();
+
+    let output = run(env
+        .command()
+        .env("RELGET_GITHUB_API", "http://127.0.0.1:1")
+        .args(["install", "github:owner/repo", "--yes"]));
+    assert_eq!(output.status.code(), Some(5));
+    assert!(
+        stderr(&output).contains("removed tracking"),
+        "{}",
+        stderr(&output)
+    );
+
+    let list = run(env.command().args(["list", "--json"]));
+    let apps: serde_json::Value = serde_json::from_str(&stdout(&list)).unwrap();
+    assert!(apps.as_array().unwrap().is_empty());
+}
+
+const FULL_DNF_SCRIPT: &str = "#!/bin/sh\ncase \"$*\" in\n  *install*--assumeno*) echo 'Transaction Summary:'; echo ' Installing: 1 package'; exit 1 ;;\n  *remove*--assumeno*) echo 'Transaction Summary:'; echo ' Removing: 1 package'; exit 1 ;;\n  *install*) echo 'Transaction ID: 42'; exit 0 ;;\n  *remove*) echo 'Transaction ID: 43'; exit 0 ;;\n  *) exit 0 ;;\nesac\n";
+
+const PREVIEW_ONLY_DNF_SCRIPT: &str =
+    "#!/bin/sh\necho 'Transaction Summary:'; echo ' Installing: 1 package'; exit 1\n";
+
+fn write_fake_dnf(env: &TestEnv, body: &str) -> PathBuf {
+    let bin = env.directory.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let dnf = bin.join("dnf5");
+    write_script(&dnf, body);
+    dnf
+}
+
+fn rpm_server() -> Option<MockServer> {
+    let rpm_path = find_cached_rpm_not_installed()?;
+    let rpm_bytes = std::fs::read(&rpm_path).ok()?;
+    let digest = relget_core::rpm::sha256_file(&rpm_path).ok()?;
+    let size = rpm_bytes.len();
+    let arch = host_arch();
+
+    Some(MockServer::start_with(move |url| {
+        let body = format!(
+            r#"[
+  {{
+    "tag_name": "v9.0.0",
+    "name": "9.0.0",
+    "published_at": "2026-05-01T00:00:00Z",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {{
+        "name": "tool-9.0.0-1.{arch}.rpm",
+        "browser_download_url": "{url}/tool.rpm",
+        "size": {size},
+        "digest": "sha256:{digest}"
+      }}
+    ]
+  }}
+]"#
+        );
+        vec![Response::ok(body), Response::bytes(rpm_bytes)]
+    }))
 }
 
 fn write_script(path: &Path, body: &str) {

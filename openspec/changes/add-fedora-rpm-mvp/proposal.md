@@ -8,7 +8,7 @@ Fedora users who want software distributed outside Fedora's repositories (Docker
 
 ## What Changes
 
-- Introduce a Rust CLI, `relget`, with commands to add, list, check, upgrade, and remove tracked applications.
+- Introduce a Rust CLI, `relget`, with commands to add, install, list, resolve, check, upgrade, remove, and untrack tracked applications.
 - Add a **release source** layer for GitHub releases that resolves release assets and caches responses with ETag conditional requests.
 - Add **Fedora RPM asset selection**: filter by architecture, reject source/debug/foreign-distro artifacts, and allow a per-app override.
 - Add **version tracking**: choose the upstream release to follow (stable/beta, newest by release date) and compare it against the installed RPM version using RPM version semantics.

@@ -84,3 +84,26 @@ The system SHALL report checksum availability and the result of RPM signature ch
 #### Scenario: Unsigned package
 - **WHEN** the resolved RPM has no verifiable signature
 - **THEN** the plan shows a warning and the system does not import a key
+
+### Requirement: Install a source in one step
+The system SHALL accept a GitHub source or an already-tracked application and ensure the latest compatible RPM is installed. A newly added source SHALL remain tracked only when the install completes or the package is already up to date; a declined or failed first install SHALL remove the newly added tracking.
+
+#### Scenario: New source installs successfully
+- **WHEN** the user runs `relget install github:owner/repo` and confirms
+- **THEN** the application is tracked and the package is installed
+
+#### Scenario: Declined first install is rolled back
+- **WHEN** the user declines confirmation for a newly added source
+- **THEN** the application is removed from the catalog and no package is installed
+
+#### Scenario: Failed first install is rolled back
+- **WHEN** resolution, download, or dnf5 fails for a newly added source
+- **THEN** the application is removed from the catalog and no package is changed
+
+#### Scenario: Existing tracking survives a failure
+- **WHEN** install fails for an application that was already tracked
+- **THEN** the application remains tracked for a retry
+
+#### Scenario: Already up to date
+- **WHEN** the resolved package is not newer than the installed version
+- **THEN** the system reports it is up to date and performs no installation

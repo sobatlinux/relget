@@ -47,6 +47,20 @@ enum CliCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Add a source if needed, then install or upgrade it
+    Install {
+        /// GitHub repository or an already-tracked app
+        target: String,
+        /// Regex matching exactly one asset (only when adding a new source)
+        #[arg(long)]
+        asset: Option<String>,
+        /// Allow prerelease versions (only when adding a new source)
+        #[arg(long)]
+        prerelease: bool,
+        /// Do not ask for confirmation
+        #[arg(long)]
+        yes: bool,
+    },
     /// List tracked applications
     List {
         #[arg(long)]
@@ -113,6 +127,20 @@ fn run() -> Result<()> {
             prerelease,
             json: as_json,
         } => add(&mut state, &source, asset, prerelease, as_json),
+        CliCommand::Install {
+            target,
+            asset,
+            prerelease,
+            yes,
+        } => install(
+            &mut state,
+            &paths,
+            &profile,
+            &target,
+            asset,
+            prerelease,
+            yes,
+        ),
         CliCommand::List { json: as_json } => list(&state, as_json),
         CliCommand::Resolve {
             app,
@@ -147,9 +175,29 @@ fn add(
         )));
     }
 
+    let app = new_app(source, asset_override, prereleases);
+    state.insert_app(&app)?;
+    let id = app.id;
+
+    if as_json {
+        print_json(&json!({ "id": id, "tracked": true }))
+    } else {
+        println!("tracked {id}");
+        println!("next: relget resolve {id}");
+        println!("      relget upgrade {id}");
+        Ok(())
+    }
+}
+
+fn new_app(
+    source: SourceConfig,
+    asset_override: Option<String>,
+    prereleases: bool,
+) -> TrackedApp {
     let id = format!("{}:{}", source.kind(), source.slug());
-    let app = TrackedApp {
-        id: id.clone(),
+
+    TrackedApp {
+        id,
         source,
         policy: SelectionPolicy {
             prereleases,
@@ -161,18 +209,73 @@ fn add(
         upstream_version: None,
         last_checked_at: None,
         etag: None,
+    }
+}
+
+fn install(
+    state: &mut State,
+    paths: &Paths,
+    profile: &HostProfile,
+    target: &str,
+    asset_override: Option<String>,
+    prereleases: bool,
+    yes: bool,
+) -> Result<()> {
+    let (app, created) = match lookup_app(state, target)? {
+        Some(app) => {
+            if asset_override.is_some() || prereleases {
+                eprintln!(
+                    "note: {} is already tracked; ignoring --asset/--prerelease",
+                    app.id
+                );
+            }
+            (app, false)
+        }
+        None => {
+            let source = parse_github_source(target)?;
+            match state.find_app_by_source(&source)? {
+                Some(app) => (app, false),
+                None => {
+                    let app = new_app(source, asset_override, prereleases);
+                    state.insert_app(&app)?;
+                    (app, true)
+                }
+            }
+        }
     };
 
-    state.insert_app(&app)?;
-
-    if as_json {
-        print_json(&json!({ "id": id, "tracked": true }))
-    } else {
-        println!("tracked {id}");
-        println!("next: relget resolve {id}");
-        println!("      relget upgrade {id}");
-        Ok(())
+    match install_app(state, paths, profile, &app, yes) {
+        Ok(UpgradeResult::Installed) | Ok(UpgradeResult::UpToDate) => Ok(()),
+        Ok(UpgradeResult::Skipped) => {
+            if created {
+                state.delete_app(&app.id)?;
+                println!("not installed; removed tracking for {}", app.id);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if created {
+                let _ = state.delete_app(&app.id);
+                eprintln!(
+                    "note: removed tracking for {} because the install did not complete",
+                    app.id
+                );
+            }
+            Err(error)
+        }
     }
+}
+
+fn install_app(
+    state: &mut State,
+    paths: &Paths,
+    profile: &HostProfile,
+    app: &TrackedApp,
+    yes: bool,
+) -> Result<UpgradeResult> {
+    let client = GitHubClient::from_env()?;
+    let dnf = Dnf5::system();
+    upgrade_one(state, paths, profile, &client, &dnf, app, yes)
 }
 
 #[derive(Serialize)]
@@ -394,6 +497,13 @@ fn upgrade(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpgradeResult {
+    Installed,
+    UpToDate,
+    Skipped,
+}
+
 fn upgrade_one(
     state: &mut State,
     paths: &Paths,
@@ -402,7 +512,7 @@ fn upgrade_one(
     dnf: &Dnf5,
     app: &TrackedApp,
     yes: bool,
-) -> Result<()> {
+) -> Result<UpgradeResult> {
     let fetched = fetch_releases(client, state, app)?;
     let release = select_release(&fetched.releases, &app.policy)?;
     let asset = select_asset(release, profile, &app.policy)?;
@@ -431,7 +541,7 @@ fn upgrade_one(
     let plan = dnf::install_plan(&destination, asset.digest.as_deref(), dnf)?;
     if plan.action == PlanAction::UpToDate {
         println!("{}: already up to date ({})", app.id, plan.package.evr);
-        return Ok(());
+        return Ok(UpgradeResult::UpToDate);
     }
 
     let previous = state.previous_sha256(&app.id, &plan.package.evr.to_string())?;
@@ -451,7 +561,7 @@ fn upgrade_one(
         ))?
     {
         println!("{}: skipped", app.id);
-        return Ok(());
+        return Ok(UpgradeResult::Skipped);
     }
 
     let outcome = dnf.execute(&plan, true)?;
@@ -469,7 +579,7 @@ fn upgrade_one(
         app.id, outcome.action, outcome.package.evr
     );
 
-    Ok(())
+    Ok(UpgradeResult::Installed)
 }
 
 fn remove(state: &mut State, needle: &str, yes: bool) -> Result<()> {
@@ -541,31 +651,35 @@ fn select_apps(state: &State, needle: Option<&str>) -> Result<Vec<TrackedApp>> {
     }
 }
 
-fn find_app(state: &State, needle: &str) -> Result<TrackedApp> {
+fn lookup_app(state: &State, needle: &str) -> Result<Option<TrackedApp>> {
     if let Some(app) = state.get_app(needle)? {
-        return Ok(app);
+        return Ok(Some(app));
     }
 
     let prefixed = format!("github:{needle}");
     if let Some(app) = state.get_app(&prefixed)? {
-        return Ok(app);
+        return Ok(Some(app));
     }
 
     if let Ok(source) = parse_github_source(needle) {
         if let Some(app) = state.find_app_by_source(&source)? {
-            return Ok(app);
+            return Ok(Some(app));
         }
     }
 
     for app in state.list_apps()? {
         if app.source.slug() == needle {
-            return Ok(app);
+            return Ok(Some(app));
         }
     }
 
-    Err(RelgetError::Usage(format!(
-        "no tracked application matches `{needle}`"
-    )))
+    Ok(None)
+}
+
+fn find_app(state: &State, needle: &str) -> Result<TrackedApp> {
+    lookup_app(state, needle)?.ok_or_else(|| {
+        RelgetError::Usage(format!("no tracked application matches `{needle}`"))
+    })
 }
 
 fn installed_version(app: &TrackedApp) -> Result<Option<String>> {

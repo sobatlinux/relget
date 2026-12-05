@@ -81,6 +81,12 @@ The plan runs `dnf5 install --assumeno <rpm>` (and `dnf5 remove --assumeno <pkg>
 
 *Alternatives:* reimplementing dependency resolution (out of scope); `--downloadonly` (doesn't show removals/conflicts as clearly).
 
+### One-step install composes add and upgrade
+
+`relget install <source-or-app>` looks up an existing tracked app first; if none matches, it parses the argument as a GitHub source and records it, then runs the normal resolve/download/preview/install path. If the app was created by this invocation and the operation is declined or fails before completion, the catalog record is removed again. An app that was already tracked is never removed because of a failed install. Rollback touches only the catalog, never the RPM database.
+
+*Alternatives:* keeping the source tracked after a declined first install (surprising for a one-shot command); a separate pending state (more machinery than this MVP needs).
+
 ### Verification without trust-on-first-use keys
 
 Report: GitHub asset `digest` (sha256) when present, locally computed sha256, and `rpm --checksig` output. Never import keys. Unsigned/`NOKEY` is a warning in the plan, not a hard block, because most upstream RPMs are not signed with an imported Fedora-trusted key. Store the observed sha256 for the installed EVR and warn if it changes for the same EVR.

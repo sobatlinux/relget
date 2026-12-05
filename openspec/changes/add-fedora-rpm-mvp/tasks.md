@@ -45,6 +45,8 @@
 - [x] 6.3 Wire `add`, `list`, `resolve`, `check`, `upgrade`, `remove`, and `untrack` commands and verify human output for tracked, installed, up-to-date, and update-available states.
 - [x] 6.4 Add `--json` output for `list`, `resolve`, and `check` and verify it parses as valid JSON for each state.
 - [x] 6.5 Write the README with installation, the supported Fedora target, command examples, and the trust model, and verify each documented command runs as written on Fedora.
+- [x] 6.6 Implement `relget install <source-or-app>` as add-if-absent plus the normal upgrade path, rolling back a newly added app when the install is declined or fails, and verify success, failure rollback, and decline rollback with CLI tests.
+- [x] 6.7 Document `relget install` in the README and verify the documented one-step command works.
 
 ## 7. Integration and safety checks
 

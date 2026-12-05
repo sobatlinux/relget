@@ -6,7 +6,7 @@ Think "Obtainium for Linux", starting narrow: **GitHub releases + traditional Fe
 
 ## Status
 
-Working CLI MVP: `add`, `list`, `resolve`, `check`, `upgrade`, `remove`, `untrack`.
+Working CLI MVP: `add`, `install`, `list`, `resolve`, `check`, `upgrade`, `remove`, `untrack`.
 
 Not implemented yet: GUI, AppImage, Flatpak, `.deb`, PackageKit, other release sources, background update checks.
 
@@ -35,6 +35,10 @@ cargo install --path crates/relget-cli
 ```sh
 # Track a repository. This does not install anything.
 relget add github:cli/cli
+
+# Add a source if needed, then install or upgrade it in one step.
+# If you decline or the install fails, a newly added source is removed again.
+relget install github:cli/cli
 
 # Show the release and RPM asset that would be used. Nothing is downloaded.
 relget resolve cli/cli
