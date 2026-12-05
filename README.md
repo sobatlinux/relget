@@ -1,45 +1,100 @@
 # relget
 
-Track upstream GitHub releases and install or update the matching Fedora RPM through `dnf5`, while letting RPM keep ownership of the package.
+Track upstream GitHub releases and install or update the matching **Fedora RPM** through `dnf5`, while letting RPM keep ownership of the package.
 
 Think "Obtainium for Linux", starting narrow: **GitHub releases + traditional Fedora RPMs**.
 
 ## Status
 
-Early development. The design and task breakdown are complete in OpenSpec; implementation has not started.
+Working CLI MVP: `add`, `list`, `resolve`, `check`, `upgrade`, `remove`, `untrack`.
 
-## Scope (current)
+Not implemented yet: GUI, AppImage, Flatpak, `.deb`, PackageKit, other release sources, background update checks.
 
-- **Fedora 41+** (traditional Workstation/Server, `dnf5` + `rpm`)
-- **GitHub releases** only
-- **RPM** only
-- System-owned installs: `rpm`/`dnf5` own files and dependencies; relget tracks upstream versions
+## Requirements
 
-Not yet: GUI, AppImage, Flatpak, `.deb`, PackageKit, other release sources, background updates, RPM-OSTree/Atomic, non-Fedora distros.
+- **Fedora 41+** (traditional Workstation/Server, not RPM-OSTree/Atomic)
+- `dnf5` and `rpm`
+- `sudo` for install/remove — only the `dnf5` call is escalated
+- Network access to GitHub (`GITHUB_TOKEN` is optional but recommended for rate limits)
 
-## Planning
-
-The full proposal, design, specs, and tasks live in:
-
-```
-openspec/changes/add-fedora-rpm-mvp/
-```
-
-Key documents:
-
-- `proposal.md` — why and what
-- `design.md` — technical decisions (native `dnf5`, RPM EVR comparison, asset selection)
-- `specs/` — behavior contracts for `app-registry`, `release-sources`, `rpm-installation`
-- `tasks.md` — implementation checklist
-
-## Development
-
-The Cargo workspace is not scaffolded yet. Once it is:
+## Build
 
 ```sh
 cargo build --release
+./target/release/relget --help
+```
+
+Install the binary:
+
+```sh
+cargo install --path crates/relget-cli
+```
+
+## Usage
+
+```sh
+# Track a repository. This does not install anything.
+relget add github:cli/cli
+
+# Show the release and RPM asset that would be used. Nothing is downloaded.
+relget resolve cli/cli
+
+# Compare the tracked upstream release with what RPM has installed.
+relget check
+relget list
+
+# Install or upgrade. Installs if the package is not present yet.
+relget upgrade cli/cli
+
+# Uninstall through dnf5, then forget the app.
+relget remove cli/cli
+
+# Stop tracking without touching the installed package.
+relget untrack cli/cli
+```
+
+`list`, `resolve`, and `check` support `--json`.
+
+Selecting a different asset or allowing prereleases:
+
+```sh
+relget add github:owner/repo --asset 'x86_64\.rpm$' --prerelease
+```
+
+## How it works
+
+1. Read the tracked GitHub repository's releases.
+2. Pick the newest stable release by publication date (or the newest release when prereleases are enabled).
+3. Pick the `.rpm` asset that matches the host architecture, rejecting source, debug, and foreign-distribution builds.
+4. Download it, compare the SHA-256 with the digest GitHub publishes when present, and report `rpm --checksig`.
+5. Show the `dnf5` transaction preview and ask for confirmation.
+6. Run `dnf5 install` (or `dnf5 remove`). RPM owns the files, dependencies, and removal; relget records only the upstream/installed version mapping.
+
+## Trust model
+
+- Downloads use the HTTPS URL GitHub publishes.
+- If the release asset has a **published digest**, the local SHA-256 must match or the install is refused.
+- `rpm --checksig` is reported. An unsigned package or an unimported `NOKEY` is a **warning**, not a hard block.
+- relget **never imports signing keys**.
+- `dnf5` is invoked with `--setopt=localpkg_gpgcheck=0` for local files so it cannot prompt to import a key behind relget's back; signature reporting is relget's job.
+- Installing a vendor RPM runs its maintainer scripts as root. You are trusting the vendor's release.
+
+## Known limitations
+
+- **No rollback.** The downloaded RPM is kept in the cache and the dnf transaction id is reported, but there is no automatic revert.
+- A later **distro repo update can supersede** the vendor package. relget surfaces drift in `list`/`check` but does not hold packages.
+- Only GitHub + RPM are supported. AppImage, Flatpak, `.deb`, a GUI, and background timers are out of scope for this MVP.
+- **RPM-OSTree/Atomic hosts are refused** before any download or change.
+- The package name is learned on the first relget install. An app that was installed manually before being added may show as "not installed" until relget installs it.
+- Asset selection is heuristic; use `--asset` when a release has several plausible RPMs.
+
+## Development
+
+```sh
 cargo test
 ```
+
+The design, specs, and task list live in `openspec/changes/add-fedora-rpm-mvp/`.
 
 ## License
 

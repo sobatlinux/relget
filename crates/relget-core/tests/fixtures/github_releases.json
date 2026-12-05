@@ -1,0 +1,44 @@
+[
+  {
+    "tag_name": "v2.1.0",
+    "name": "2.1.0",
+    "published_at": "2026-03-01T10:00:00Z",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "tool-2.1.0-1.x86_64.rpm",
+        "browser_download_url": "https://example.com/tool-2.1.0-1.x86_64.rpm",
+        "size": 222,
+        "digest": "sha256:aaa"
+      },
+      {
+        "name": "tool-2.1.0-1.aarch64.rpm",
+        "browser_download_url": "https://example.com/tool-2.1.0-1.aarch64.rpm",
+        "size": 223
+      }
+    ]
+  },
+  {
+    "tag_name": "v2.2.0-rc1",
+    "name": "2.2.0-rc1",
+    "published_at": "2026-04-01T10:00:00Z",
+    "draft": false,
+    "prerelease": true,
+    "assets": [
+      {
+        "name": "tool-2.2.0~rc1-1.x86_64.rpm",
+        "browser_download_url": "https://example.com/tool-2.2.0~rc1-1.x86_64.rpm",
+        "size": 300
+      }
+    ]
+  },
+  {
+    "tag_name": "v3.0.0",
+    "name": "draft only",
+    "published_at": "2026-05-01T10:00:00Z",
+    "draft": true,
+    "prerelease": false,
+    "assets": []
+  }
+]

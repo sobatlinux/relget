@@ -1,0 +1,20 @@
+{
+  "tag": "v1.2.3",
+  "name": "relget 1.2.3",
+  "published_at": "2026-01-02T03:04:05Z",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+    {
+      "name": "foo-1.2.3-1.x86_64.rpm",
+      "url": "https://example.com/foo-1.2.3-1.x86_64.rpm",
+      "size": 123456,
+      "digest": "sha256:deadbeef"
+    },
+    {
+      "name": "foo-1.2.3-1.aarch64.rpm",
+      "url": "https://example.com/foo-1.2.3-1.aarch64.rpm",
+      "size": 123457
+    }
+  ]
+}
