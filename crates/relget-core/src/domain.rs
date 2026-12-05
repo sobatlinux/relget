@@ -66,6 +66,19 @@ pub struct Asset {
     pub digest: Option<String>,
 }
 
+/// Metadata read from an RPM header without downloading the payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetMetadata {
+    pub package_name: String,
+    /// `epoch:version-release`.
+    pub evr: String,
+    pub arch: String,
+    pub asset_size: u64,
+    #[serde(default)]
+    pub asset_digest: Option<String>,
+    pub fetched_at: String,
+}
+
 /// A normalized upstream release.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
@@ -161,6 +174,9 @@ pub struct TrackedApp {
     /// Last upstream version seen during a check.
     #[serde(default)]
     pub upstream_version: Option<String>,
+    /// Candidate RPM EVR used for the last exact comparison.
+    #[serde(default)]
+    pub candidate_evr: Option<String>,
     #[serde(default)]
     pub last_checked_at: Option<String>,
     /// HTTP validator stored for conditional requests.
@@ -216,10 +232,12 @@ mod tests {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallRecord {
     pub app_id: String,
+    pub package_name: String,
     pub evr: String,
     #[serde(default)]
     pub rpm_path: Option<String>,
     #[serde(default)]
     pub transaction_id: Option<String>,
+    pub sha256: String,
     pub installed_at: String,
 }

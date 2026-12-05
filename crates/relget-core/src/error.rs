@@ -67,23 +67,14 @@ mod tests {
                 RelgetError::UnsupportedHost("not fedora".into()),
                 exit::UNSUPPORTED_HOST,
             ),
-            (
-                RelgetError::RateLimited("50/50".into()),
-                exit::RATE_LIMITED,
-            ),
-            (
-                RelgetError::Resolution("no rpm".into()),
-                exit::RESOLUTION,
-            ),
+            (RelgetError::RateLimited("50/50".into()), exit::RATE_LIMITED),
+            (RelgetError::Resolution("no rpm".into()), exit::RESOLUTION),
             (
                 RelgetError::PackageManager("dnf failed".into()),
                 exit::PACKAGE_MANAGER,
             ),
             (RelgetError::State("db".into()), exit::GENERAL),
-            (
-                RelgetError::Io(std::io::Error::other("io")),
-                exit::GENERAL,
-            ),
+            (RelgetError::Io(std::io::Error::other("io")), exit::GENERAL),
             (
                 RelgetError::Json(serde_json::from_str::<serde_json::Value>("{").unwrap_err()),
                 exit::GENERAL,

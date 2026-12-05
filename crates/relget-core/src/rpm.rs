@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -99,6 +100,22 @@ pub fn query_rpm_file(path: &Path) -> Result<RpmPackage> {
     parse_package_line(&command::stdout(&output))
 }
 
+/// Read metadata from a partial RPM prefix (headers only).
+///
+/// `rpm -qp` does not need the payload, so a bounded prefix is enough. Never
+/// run signature verification on a prefix: payload digests are expected to be
+/// incomplete.
+pub fn query_prefix(bytes: &[u8]) -> Result<RpmPackage> {
+    let mut file = tempfile::Builder::new()
+        .prefix("relget-header-")
+        .suffix(".rpm")
+        .tempfile()?;
+    file.write_all(bytes)?;
+    file.flush()?;
+
+    query_rpm_file(file.path())
+}
+
 /// Read metadata for an installed package, or `None` when it is not installed.
 pub fn query_installed(name: &str) -> Result<Option<RpmPackage>> {
     let output = command::run("rpm", &["-q", "--qf", QUERY_FORMAT, name])?;
@@ -116,11 +133,7 @@ pub fn check_signature(path: &Path) -> Result<SignatureStatus> {
         .to_str()
         .ok_or_else(|| RelgetError::Resolution("RPM path is not valid UTF-8".into()))?;
     let output = command::run("rpm", &["--checksig", "-v", path])?;
-    let combined = format!(
-        "{}\n{}",
-        command::stdout(&output),
-        command::stderr(&output)
-    );
+    let combined = format!("{}\n{}", command::stdout(&output), command::stderr(&output));
 
     Ok(classify_signature(&combined, output.status.success()))
 }
@@ -223,9 +236,10 @@ fn classify_signature(text: &str, success: bool) -> SignatureStatus {
     if lower.contains("nokey") {
         return SignatureStatus::UnknownKey;
     }
-    if lines.iter().any(|line| {
-        line.contains("bad") || line.contains("not ok") || line.contains("missing")
-    }) {
+    if lines
+        .iter()
+        .any(|line| line.contains("bad") || line.contains("not ok") || line.contains("missing"))
+    {
         return SignatureStatus::Failed {
             detail: first_line(text),
         };
@@ -233,9 +247,10 @@ fn classify_signature(text: &str, success: bool) -> SignatureStatus {
     // A signed package reports a signature line ending in OK. An unsigned one
     // reports "signature: NOTFOUND" plus digest lines that also contain "OK",
     // so the check has to be line-aware.
-    if lines.iter().any(|line| {
-        line.contains("signature") && line.contains("ok") && !line.contains("notfound")
-    }) {
+    if lines
+        .iter()
+        .any(|line| line.contains("signature") && line.contains("ok") && !line.contains("notfound"))
+    {
         return SignatureStatus::Ok;
     }
     if lines
@@ -287,10 +302,16 @@ mod tests {
         assert_eq!(classify_signature(signed, true), SignatureStatus::Ok);
 
         let no_key = "Header OpenPGP V4 RSA/SHA256 signature, key ID abc: NOKEY";
-        assert_eq!(classify_signature(no_key, true), SignatureStatus::UnknownKey);
+        assert_eq!(
+            classify_signature(no_key, true),
+            SignatureStatus::UnknownKey
+        );
 
         let unsigned = "digests OK";
-        assert_eq!(classify_signature(unsigned, true), SignatureStatus::Unsigned);
+        assert_eq!(
+            classify_signature(unsigned, true),
+            SignatureStatus::Unsigned
+        );
 
         let unsigned_with_notfound = "Header OpenPGP DSA signature: NOTFOUND\n\
             Header OpenPGP RSA signature: NOTFOUND\n\

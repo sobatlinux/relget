@@ -194,9 +194,7 @@ impl Dnf5 {
     /// reports it separately and must never import keys automatically.
     pub fn execute(&self, plan: &InstallPlan, confirmed: bool) -> Result<InstallOutcome> {
         if !confirmed {
-            return Err(RelgetError::Usage(
-                "installation was not confirmed".into(),
-            ));
+            return Err(RelgetError::Usage("installation was not confirmed".into()));
         }
         if plan.action == PlanAction::UpToDate {
             return Err(RelgetError::Resolution(
@@ -209,12 +207,7 @@ impl Dnf5 {
             .to_str()
             .ok_or_else(|| RelgetError::Resolution("RPM path is not valid UTF-8".into()))?;
         let output = self.run(
-            &[
-                "-y",
-                "--setopt=localpkg_gpgcheck=0",
-                "install",
-                path,
-            ],
+            &["-y", "--setopt=localpkg_gpgcheck=0", "install", path],
             true,
         )?;
 
@@ -261,15 +254,13 @@ pub fn action_for(installed: Option<&Evr>, candidate: &Evr) -> PlanAction {
         UpdateStatus::NotInstalled => PlanAction::Install,
         UpdateStatus::UpToDate => PlanAction::UpToDate,
         UpdateStatus::UpdateAvailable => PlanAction::Upgrade,
+        // update_status never returns Unknown; it is used by discovery, not planning.
+        UpdateStatus::Unknown => PlanAction::UpToDate,
     }
 }
 
 /// Build an install plan for a downloaded RPM.
-pub fn install_plan(
-    path: &Path,
-    expected_digest: Option<&str>,
-    dnf: &Dnf5,
-) -> Result<InstallPlan> {
+pub fn install_plan(path: &Path, expected_digest: Option<&str>, dnf: &Dnf5) -> Result<InstallPlan> {
     let package = rpm::query_rpm_file(path)?;
     let verification = rpm::verify_rpm(path, expected_digest)?;
     verification.require_checksum()?;
@@ -302,13 +293,9 @@ fn signature_label(status: &SignatureStatus) -> &'static str {
 }
 
 fn combine(output: &Output) -> String {
-    format!(
-        "{}\n{}",
-        command::stdout(output),
-        command::stderr(output)
-    )
-    .trim()
-    .to_owned()
+    format!("{}\n{}", command::stdout(output), command::stderr(output))
+        .trim()
+        .to_owned()
 }
 
 fn preview_ok(text: &str) -> bool {
@@ -479,10 +466,7 @@ mod tests {
             parse_transaction_id("Transaction ID: 42\n"),
             Some("42".into())
         );
-        assert_eq!(
-            parse_transaction_id("transaction id: #7"),
-            Some("7".into())
-        );
+        assert_eq!(parse_transaction_id("transaction id: #7"), Some("7".into()));
         assert_eq!(parse_transaction_id("no id here"), None);
     }
 
@@ -564,9 +548,7 @@ mod tests {
         );
         let dnf = Dnf5::for_tests(temp.path());
 
-        let error = dnf
-            .preview_install(&temp.path().join("x.rpm"))
-            .unwrap_err();
+        let error = dnf.preview_install(&temp.path().join("x.rpm")).unwrap_err();
 
         assert!(matches!(error, RelgetError::PackageManager(_)));
     }

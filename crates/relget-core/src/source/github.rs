@@ -40,8 +40,8 @@ impl GitHubClient {
             .ok()
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
-        let base_url = std::env::var("RELGET_GITHUB_API")
-            .unwrap_or_else(|_| DEFAULT_BASE_URL.to_owned());
+        let base_url =
+            std::env::var("RELGET_GITHUB_API").unwrap_or_else(|_| DEFAULT_BASE_URL.to_owned());
         Self::with_base_url(&base_url, token)
     }
 
@@ -51,7 +51,9 @@ impl GitHubClient {
             .user_agent(format!("relget/{}", crate::VERSION))
             .timeout(std::time::Duration::from_secs(30))
             .build()
-            .map_err(|error| RelgetError::Resolution(format!("cannot build HTTP client: {error}")))?;
+            .map_err(|error| {
+                RelgetError::Resolution(format!("cannot build HTTP client: {error}"))
+            })?;
 
         Ok(Self {
             http,
@@ -104,12 +106,14 @@ impl GitHubClient {
         let response_etag = header_string(&response, "etag");
         let remaining = header_string(&response, "x-ratelimit-remaining")
             .and_then(|value| value.parse::<u64>().ok());
-        let body = response
-            .text()
-            .map_err(|error| RelgetError::Resolution(format!("cannot read GitHub response: {error}")))?;
+        let body = response.text().map_err(|error| {
+            RelgetError::Resolution(format!("cannot read GitHub response: {error}"))
+        })?;
 
-        if matches!(status, StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS)
-            && (remaining == Some(0) || body.to_ascii_lowercase().contains("rate limit"))
+        if matches!(
+            status,
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ) && (remaining == Some(0) || body.to_ascii_lowercase().contains("rate limit"))
         {
             return Err(RelgetError::RateLimited(
                 "GitHub rejected the request; set GITHUB_TOKEN or wait before retrying".into(),
@@ -244,10 +248,7 @@ mod tests {
         );
         assert_eq!(releases[0].assets.len(), 2);
         assert_eq!(releases[0].assets[0].size, 222);
-        assert_eq!(
-            releases[0].assets[0].digest.as_deref(),
-            Some("sha256:aaa")
-        );
+        assert_eq!(releases[0].assets[0].digest.as_deref(), Some("sha256:aaa"));
         assert_eq!(releases[0].assets[1].digest, None);
 
         assert_eq!(releases[1].tag, "v2.2.0-rc1");
@@ -256,9 +257,8 @@ mod tests {
 
     #[test]
     fn fetches_with_token_and_etag_headers() {
-        let server = MockServer::start(vec![
-            MockResponse::ok(FIXTURE).with_header("etag", "\"v1\""),
-        ]);
+        let server =
+            MockServer::start(vec![MockResponse::ok(FIXTURE).with_header("etag", "\"v1\"")]);
         let client = GitHubClient::with_base_url(server.url(), Some("secret".into())).unwrap();
 
         let fetched = client.fetch_releases(&source(), None).unwrap();

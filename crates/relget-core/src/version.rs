@@ -103,6 +103,9 @@ pub enum UpdateStatus {
     NotInstalled,
     UpToDate,
     UpdateAvailable,
+    /// The installed state could not be determined (for example, the package
+    /// name is unknown and the RPM header could not be read).
+    Unknown,
 }
 
 pub fn update_status(installed: Option<&Evr>, candidate: &Evr) -> UpdateStatus {
@@ -311,6 +314,26 @@ mod tests {
     fn caret_sorts_after_base_and_before_next_segment() {
         assert_eq!(rpmvercmp("1.0^git1", "1.0"), Ordering::Greater);
         assert_eq!(rpmvercmp("1.0^git1", "1.0.1"), Ordering::Less);
+    }
+
+    #[test]
+    fn update_status_serializes_snake_case_including_unknown() {
+        assert_eq!(
+            serde_json::to_string(&UpdateStatus::NotInstalled).unwrap(),
+            "\"not_installed\""
+        );
+        assert_eq!(
+            serde_json::to_string(&UpdateStatus::UpToDate).unwrap(),
+            "\"up_to_date\""
+        );
+        assert_eq!(
+            serde_json::to_string(&UpdateStatus::UpdateAvailable).unwrap(),
+            "\"update_available\""
+        );
+        assert_eq!(
+            serde_json::to_string(&UpdateStatus::Unknown).unwrap(),
+            "\"unknown\""
+        );
     }
 
     #[test]

@@ -11,11 +11,7 @@ pub fn run(program: &str, args: &[&str]) -> Result<Output> {
 ///
 /// `LC_ALL`/`LANG` are forced to `C` after the caller's variables so output is
 /// stable. Stdin is not inherited, so tools cannot block on a prompt.
-pub fn run_with_env(
-    program: &str,
-    args: &[&str],
-    envs: &[(&str, &str)],
-) -> Result<Output> {
+pub fn run_with_env(program: &str, args: &[&str], envs: &[(&str, &str)]) -> Result<Output> {
     Command::new(program)
         .args(args)
         .envs(envs.iter().copied())

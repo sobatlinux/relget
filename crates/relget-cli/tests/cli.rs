@@ -53,9 +53,9 @@ fn stderr(output: &Output) -> String {
 
 fn supported_host() -> bool {
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-    let is_fedora = os_release
-        .lines()
-        .any(|line| line.trim() == "ID=fedora" || line.trim().starts_with("ID_LIKE=") && line.contains("fedora"));
+    let is_fedora = os_release.lines().any(|line| {
+        line.trim() == "ID=fedora" || line.trim().starts_with("ID_LIKE=") && line.contains("fedora")
+    });
     let has_tools = ["dnf5", "rpm"].iter().all(|tool| {
         Command::new(tool)
             .arg("--version")
@@ -83,7 +83,7 @@ fn host_arch() -> String {
     }
 }
 
-fn releases_fixture(tag: &str) -> String {
+fn releases_fixture(tag: &str, base_url: &str) -> String {
     let arch = host_arch();
     let version = tag.strip_prefix('v').unwrap_or(tag);
     format!(
@@ -97,13 +97,13 @@ fn releases_fixture(tag: &str) -> String {
     "assets": [
       {{
         "name": "tool-{version}-1.{arch}.rpm",
-        "browser_download_url": "https://example.com/tool-{version}-1.{arch}.rpm",
+        "browser_download_url": "{base_url}/tool-{version}-1.{arch}.rpm",
         "size": 123456,
         "digest": "sha256:deadbeef"
       }},
       {{
         "name": "tool-{version}-1.aarch64.rpm",
-        "browser_download_url": "https://example.com/tool-{version}-1.aarch64.rpm",
+        "browser_download_url": "{base_url}/tool-{version}-1.aarch64.rpm",
         "size": 123457
       }}
     ]
@@ -119,7 +119,8 @@ fn releases_fixture(tag: &str) -> String {
 ]"#,
         tag = tag,
         version = version,
-        arch = arch
+        arch = arch,
+        base_url = base_url
     )
 }
 
@@ -133,6 +134,24 @@ fn seed_installed_app(env: &TestEnv, id: &str, package: &str) {
             package_name: Some(package.into()),
             installed_evr: Some("0.1.0-1".into()),
             upstream_version: None,
+            candidate_evr: None,
+            last_checked_at: None,
+            etag: None,
+        })
+        .expect("seed app");
+}
+
+fn seed_app_without_package(env: &TestEnv, id: &str) {
+    let mut state = State::open(env.database()).expect("open db");
+    state
+        .insert_app(&TrackedApp {
+            id: id.into(),
+            source: SourceConfig::github("owner", "repo"),
+            policy: SelectionPolicy::default(),
+            package_name: None,
+            installed_evr: None,
+            upstream_version: None,
+            candidate_evr: None,
             last_checked_at: None,
             etag: None,
         })
@@ -165,7 +184,7 @@ fn add_list_and_untrack_round_trip() {
     let apps: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     assert_eq!(apps.as_array().unwrap().len(), 1);
     assert_eq!(apps[0]["id"], "github:owner/repo");
-    assert_eq!(apps[0]["status"], "not installed");
+    assert_eq!(apps[0]["status"], "unknown");
 
     let output = run(env.command().args(["untrack", "owner/repo"]));
     assert!(output.status.success(), "{}", stderr(&output));
@@ -217,16 +236,16 @@ fn resolve_json_reports_the_selected_asset_without_installing() {
     }
 
     let env = TestEnv::new();
-    let server = MockServer::start(releases_fixture("v9.0.0"), 1);
+    let server = MockServer::start_with(|url| vec![Response::ok(releases_fixture("v9.0.0", url))]);
 
     let output = run(env.command().args(["add", "github:owner/repo"]));
     assert!(output.status.success(), "{}", stderr(&output));
 
-    let output = run(
-        env.command()
-            .env("RELGET_GITHUB_API", &server.url)
-            .args(["resolve", "github:owner/repo", "--json"]),
-    );
+    let output = run(env.command().env("RELGET_GITHUB_API", &server.url).args([
+        "resolve",
+        "github:owner/repo",
+        "--json",
+    ]));
     assert!(output.status.success(), "{}", stderr(&output));
 
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
@@ -245,13 +264,18 @@ fn check_reports_update_available_against_an_installed_package() {
 
     let env = TestEnv::new();
     seed_installed_app(&env, "github:owner/repo", "bash");
-    let server = MockServer::start(releases_fixture("v9.0.0"), 1);
+    let server = MockServer::start_with(|url| {
+        vec![
+            Response::ok(releases_fixture("v9.0.0", url)),
+            Response::status(500, "no header"),
+        ]
+    });
 
-    let output = run(
-        env.command()
-            .env("RELGET_GITHUB_API", &server.url)
-            .args(["check", "github:owner/repo", "--json"]),
-    );
+    let output = run(env.command().env("RELGET_GITHUB_API", &server.url).args([
+        "check",
+        "github:owner/repo",
+        "--json",
+    ]));
     assert!(output.status.success(), "{}", stderr(&output));
 
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
@@ -266,6 +290,115 @@ fn check_reports_update_available_against_an_installed_package() {
 }
 
 #[test]
+fn check_detects_an_installed_package_from_the_rpm_header() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let Some(rpm_path) = find_cached_installed_rpm_same_version() else {
+        eprintln!("skipping: no cached rpm matching an installed version");
+        return;
+    };
+
+    let full_bytes = std::fs::read(&rpm_path).unwrap();
+    let full_size = full_bytes.len();
+    let prefix = full_bytes[..full_bytes.len().min(64 * 1024)].to_vec();
+    let expected = relget_core::rpm::query_rpm_file(&rpm_path).unwrap();
+    let expected_name = expected.name.clone();
+    let expected_evr = expected.evr.to_string();
+    let arch = host_arch();
+
+    let server = MockServer::start_with(move |url| {
+        let body = format!(
+            r#"[
+  {{
+    "tag_name": "v999.0.0",
+    "name": "999.0.0",
+    "published_at": "2026-05-01T00:00:00Z",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {{
+        "name": "tool-999.0.0-1.{arch}.rpm",
+        "browser_download_url": "{url}/tool.rpm",
+        "size": {full_size}
+      }}
+    ]
+  }}
+]"#
+        );
+        vec![Response::ok(body), Response::bytes(prefix)]
+    });
+
+    let env = TestEnv::new();
+    seed_app_without_package(&env, "github:owner/repo");
+
+    let output = run(env.command().env("RELGET_GITHUB_API", &server.url).args([
+        "check",
+        "github:owner/repo",
+        "--json",
+    ]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value[0]["status"], "up_to_date");
+    assert_eq!(
+        value[0]["installed_version"].as_str(),
+        Some(expected_evr.as_str())
+    );
+
+    let state = State::open(env.database()).unwrap();
+    let app = state.get_app("github:owner/repo").unwrap().unwrap();
+    assert_eq!(app.package_name.as_deref(), Some(expected_name.as_str()));
+    assert_eq!(app.candidate_evr.as_deref(), Some(expected_evr.as_str()));
+}
+
+#[test]
+fn check_reports_unknown_when_the_header_cannot_be_read() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let env = TestEnv::new();
+    seed_app_without_package(&env, "github:owner/repo");
+    let arch = host_arch();
+    let server = MockServer::start_with(move |url| {
+        let body = format!(
+            r#"[
+  {{
+    "tag_name": "v9.0.0",
+    "name": "9.0.0",
+    "published_at": "2026-05-01T00:00:00Z",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {{
+        "name": "tool-9.0.0-1.{arch}.rpm",
+        "browser_download_url": "{url}/tool.rpm",
+        "size": 123456
+      }}
+    ]
+  }}
+]"#
+        );
+        vec![Response::ok(body), Response::status(500, "no header")]
+    });
+
+    let output = run(env.command().env("RELGET_GITHUB_API", &server.url).args([
+        "check",
+        "github:owner/repo",
+        "--json",
+    ]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value[0]["status"], "unknown");
+    assert!(stderr(&output).contains("approximate"));
+}
+
+#[test]
 fn check_reuses_the_cached_releases_on_not_modified() {
     if !supported_host() {
         eprintln!("skipping: not a supported Fedora host");
@@ -274,14 +407,20 @@ fn check_reuses_the_cached_releases_on_not_modified() {
 
     let env = TestEnv::new();
     seed_installed_app(&env, "github:owner/repo", "bash");
-    let server = MockServer::start_with_not_modified(releases_fixture("v9.0.0"));
+    let server = MockServer::start_with(|url| {
+        vec![
+            Response::ok(releases_fixture("v9.0.0", url)).with_header("etag", "\"v1\""),
+            Response::status(500, "no header"),
+            Response::not_modified(),
+            Response::status(500, "no header"),
+        ]
+    });
 
     for _ in 0..2 {
-        let output = run(
-            env.command()
-                .env("RELGET_GITHUB_API", &server.url)
-                .args(["check", "github:owner/repo"]),
-        );
+        let output = run(env
+            .command()
+            .env("RELGET_GITHUB_API", &server.url)
+            .args(["check", "github:owner/repo"]));
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(stdout(&output).contains("9.0.0"));
     }
@@ -522,24 +661,61 @@ fn collect_rpms(directory: &Path, depth: usize, best: &mut Option<(u64, PathBuf)
     }
 }
 
+fn find_cached_installed_rpm_same_version() -> Option<PathBuf> {
+    let mut best: Option<(u64, PathBuf)> = None;
+
+    for root in ["/var/cache/libdnf5", "/var/cache/dnf"] {
+        collect_installed_rpms(Path::new(root), 0, &mut best);
+    }
+
+    best.map(|(_, path)| path)
+}
+
+fn collect_installed_rpms(directory: &Path, depth: usize, best: &mut Option<(u64, PathBuf)>) {
+    if depth > 6 {
+        return;
+    }
+
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+
+        if file_type.is_dir() {
+            collect_installed_rpms(&path, depth + 1, best);
+        } else if path.extension().is_some_and(|extension| extension == "rpm") {
+            if let Ok(package) = relget_core::rpm::query_rpm_file(&path) {
+                if let Ok(Some(installed)) = relget_core::rpm::query_installed(&package.name) {
+                    if package.evr == installed.evr {
+                        let size = entry
+                            .metadata()
+                            .map(|metadata| metadata.len())
+                            .unwrap_or(u64::MAX);
+                        let better = best
+                            .as_ref()
+                            .map(|(best_size, _)| size < *best_size)
+                            .unwrap_or(true);
+
+                        if better {
+                            *best = Some((size, path));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct MockServer {
     url: String,
 }
 
 impl MockServer {
-    fn start(body: String, responses: usize) -> Self {
-        Self::start_with(move |_| vec![Response::ok(body.clone()); responses])
-    }
-
-    fn start_with_not_modified(body: String) -> Self {
-        Self::start_with(move |_| {
-            vec![
-                Response::ok(body.clone()).with_header("etag", "\"v1\""),
-                Response::not_modified(),
-            ]
-        })
-    }
-
     fn start_with<F>(build: F) -> Self
     where
         F: FnOnce(&str) -> Vec<Response>,
@@ -558,6 +734,7 @@ impl MockServer {
                 let reason = match response.status {
                     200 => "OK",
                     304 => "Not Modified",
+                    500 => "Internal Server Error",
                     _ => "Error",
                 };
                 let mut head = format!("HTTP/1.1 {} {reason}\r\n", response.status);
@@ -591,6 +768,14 @@ impl Response {
             status: 200,
             headers: vec![("content-type", "application/json".into())],
             body: body.into_bytes(),
+        }
+    }
+
+    fn status(status: u16, body: &str) -> Self {
+        Self {
+            status,
+            headers: vec![("content-type", "text/plain".into())],
+            body: body.as_bytes().to_vec(),
         }
     }
 

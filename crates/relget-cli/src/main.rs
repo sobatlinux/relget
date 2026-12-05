@@ -8,7 +8,9 @@ use serde_json::json;
 use relget_core::asset::select_asset;
 use relget_core::command;
 use relget_core::dnf::{self, Dnf5, PlanAction};
-use relget_core::domain::{HostProfile, SelectionPolicy, SourceConfig, TrackedApp};
+use relget_core::domain::{
+    Asset, AssetMetadata, HostProfile, InstallRecord, SelectionPolicy, SourceConfig, TrackedApp,
+};
 use relget_core::download;
 use relget_core::error::{RelgetError, Result};
 use relget_core::host;
@@ -133,23 +135,13 @@ fn run() -> Result<()> {
             prerelease,
             yes,
         } => install(
-            &mut state,
-            &paths,
-            &profile,
-            &target,
-            asset,
-            prerelease,
-            yes,
+            &mut state, &paths, &profile, &target, asset, prerelease, yes,
         ),
         CliCommand::List { json: as_json } => list(&state, as_json),
-        CliCommand::Resolve {
-            app,
-            json: as_json,
-        } => resolve(&state, &profile, &app, as_json),
-        CliCommand::Check {
-            app,
-            json: as_json,
-        } => check(&mut state, &profile, app.as_deref(), as_json),
+        CliCommand::Resolve { app, json: as_json } => resolve(&state, &profile, &app, as_json),
+        CliCommand::Check { app, json: as_json } => {
+            check(&mut state, &profile, app.as_deref(), as_json)
+        }
         CliCommand::Upgrade { app, yes } => {
             upgrade(&mut state, &paths, &profile, app.as_deref(), yes)
         }
@@ -189,11 +181,7 @@ fn add(
     }
 }
 
-fn new_app(
-    source: SourceConfig,
-    asset_override: Option<String>,
-    prereleases: bool,
-) -> TrackedApp {
+fn new_app(source: SourceConfig, asset_override: Option<String>, prereleases: bool) -> TrackedApp {
     let id = format!("{}:{}", source.kind(), source.slug());
 
     TrackedApp {
@@ -207,6 +195,7 @@ fn new_app(
         package_name: None,
         installed_evr: None,
         upstream_version: None,
+        candidate_evr: None,
         last_checked_at: None,
         etag: None,
     }
@@ -314,12 +303,20 @@ fn list(state: &State, as_json: bool) -> Result<()> {
     }
 
     for view in views {
+        let installed = view
+            .installed_version
+            .as_deref()
+            .unwrap_or(if view.status == "unknown" {
+                "unknown"
+            } else {
+                "not installed"
+            });
         println!(
             "{}  {}  upstream {}  installed {}  checked {}",
             view.id,
             view.status,
             view.upstream_version.as_deref().unwrap_or("unknown"),
-            view.installed_version.as_deref().unwrap_or("not installed"),
+            installed,
             view.last_checked_at.as_deref().unwrap_or("never")
         );
     }
@@ -327,12 +324,7 @@ fn list(state: &State, as_json: bool) -> Result<()> {
     Ok(())
 }
 
-fn resolve(
-    state: &State,
-    profile: &HostProfile,
-    needle: &str,
-    as_json: bool,
-) -> Result<()> {
+fn resolve(state: &State, profile: &HostProfile, needle: &str, as_json: bool) -> Result<()> {
     let app = find_app(state, needle)?;
     let client = GitHubClient::from_env()?;
     let fetched = fetch_releases(&client, state, &app)?;
@@ -378,6 +370,37 @@ struct CheckResult {
     asset: String,
 }
 
+fn read_asset_metadata(
+    state: &mut State,
+    app: &TrackedApp,
+    asset: &Asset,
+) -> Result<AssetMetadata> {
+    if let Some(metadata) = state.load_asset_metadata(&app.id, asset)? {
+        return Ok(metadata);
+    }
+
+    let bytes = download::fetch_prefix(&asset.url, 256 * 1024)?;
+    let package = match rpm::query_prefix(&bytes) {
+        Ok(package) => package,
+        Err(_) => {
+            let larger = download::fetch_prefix(&asset.url, 1024 * 1024)?;
+            rpm::query_prefix(&larger)?
+        }
+    };
+
+    let metadata = AssetMetadata {
+        package_name: package.name,
+        evr: package.evr.to_string(),
+        arch: package.arch,
+        asset_size: asset.size,
+        asset_digest: asset.digest.clone(),
+        fetched_at: now_rfc3339(),
+    };
+    state.save_asset_metadata(&app.id, asset, &metadata)?;
+
+    Ok(metadata)
+}
+
 fn check(
     state: &mut State,
     profile: &HostProfile,
@@ -415,27 +438,60 @@ fn check(
             )?;
         }
 
-        let installed = match &app.package_name {
+        let metadata = match read_asset_metadata(state, &app, asset) {
+            Ok(metadata) => Some(metadata),
+            Err(error) => {
+                eprintln!(
+                    "warning: {}: could not read RPM metadata: {error}; using the release tag (approximate)",
+                    app.id
+                );
+                None
+            }
+        };
+
+        let package_name = app.package_name.clone().or_else(|| {
+            metadata
+                .as_ref()
+                .map(|metadata| metadata.package_name.clone())
+        });
+        let candidate_evr = metadata
+            .as_ref()
+            .map(|metadata| metadata.evr.clone())
+            .or_else(|| {
+                Evr::parse(release.version())
+                    .ok()
+                    .map(|evr| evr.to_string())
+            });
+
+        let installed = match package_name.as_deref() {
             Some(name) => rpm::query_installed(name)?,
             None => None,
         };
-        if installed.is_none() && app.package_name.is_some() {
-            state.set_installed(&app.id, app.package_name.as_deref(), None)?;
-        }
+        let installed_evr = installed.as_ref().map(|package| package.evr.to_string());
 
-        let installed_evr = installed.map(|package| package.evr);
-        let status = match &installed_evr {
-            Some(installed_evr) => {
-                update_status(Some(installed_evr), &Evr::parse(release.version())?)
+        let status = if package_name.is_none() {
+            UpdateStatus::Unknown
+        } else if let Some(installed) = &installed {
+            match candidate_evr.as_deref() {
+                Some(candidate) => update_status(Some(&installed.evr), &Evr::parse(candidate)?),
+                None => UpdateStatus::Unknown,
             }
-            None => UpdateStatus::NotInstalled,
+        } else {
+            UpdateStatus::NotInstalled
         };
+
+        state.update_detection(
+            &app.id,
+            package_name.as_deref(),
+            installed_evr.as_deref(),
+            candidate_evr.as_deref(),
+        )?;
 
         results.push(CheckResult {
             id: app.id.clone(),
             source: app.source.slug(),
             upstream_version: release.version().to_owned(),
-            installed_version: installed_evr.map(|evr| evr.to_string()),
+            installed_version: installed_evr,
             status,
             asset: asset.name.clone(),
         });
@@ -450,13 +506,17 @@ fn check(
             UpdateStatus::NotInstalled => "not installed",
             UpdateStatus::UpToDate => "up to date",
             UpdateStatus::UpdateAvailable => "update available",
+            UpdateStatus::Unknown => "unknown",
         };
         println!(
             "{}  {}  upstream {}  installed {}",
             result.id,
             status,
             result.upstream_version,
-            result.installed_version.as_deref().unwrap_or("not installed")
+            result
+                .installed_version
+                .as_deref()
+                .unwrap_or("not installed")
         );
     }
 
@@ -565,15 +625,15 @@ fn upgrade_one(
     }
 
     let outcome = dnf.execute(&plan, true)?;
-    state.record_install(
-        &app.id,
-        &outcome.package.name,
-        &outcome.package.evr.to_string(),
-        destination.to_str(),
-        outcome.transaction_id.as_deref(),
-        &plan.verification.sha256,
-        &now_rfc3339(),
-    )?;
+    state.record_install(&InstallRecord {
+        app_id: app.id.clone(),
+        package_name: outcome.package.name.clone(),
+        evr: outcome.package.evr.to_string(),
+        rpm_path: destination.to_str().map(str::to_owned),
+        transaction_id: outcome.transaction_id.clone(),
+        sha256: plan.verification.sha256.clone(),
+        installed_at: now_rfc3339(),
+    })?;
     println!(
         "{}: {} {} complete",
         app.id, outcome.action, outcome.package.evr
@@ -677,9 +737,8 @@ fn lookup_app(state: &State, needle: &str) -> Result<Option<TrackedApp>> {
 }
 
 fn find_app(state: &State, needle: &str) -> Result<TrackedApp> {
-    lookup_app(state, needle)?.ok_or_else(|| {
-        RelgetError::Usage(format!("no tracked application matches `{needle}`"))
-    })
+    lookup_app(state, needle)?
+        .ok_or_else(|| RelgetError::Usage(format!("no tracked application matches `{needle}`")))
 }
 
 fn installed_version(app: &TrackedApp) -> Result<Option<String>> {
@@ -691,13 +750,17 @@ fn installed_version(app: &TrackedApp) -> Result<Option<String>> {
 
 fn status_for(app: &TrackedApp, installed: Option<&str>) -> String {
     let Some(installed) = installed else {
-        return "not installed".into();
-    };
-    let Some(upstream) = app.upstream_version.as_deref() else {
-        return "unknown".into();
+        return if app.package_name.is_none() {
+            "unknown".into()
+        } else {
+            "not installed".into()
+        };
     };
 
-    let (Ok(candidate), Ok(installed_evr)) = (Evr::parse(upstream), Evr::parse(installed)) else {
+    let Some(candidate) = app.candidate_evr.as_deref() else {
+        return "unknown".into();
+    };
+    let (Ok(candidate), Ok(installed_evr)) = (Evr::parse(candidate), Evr::parse(installed)) else {
         return "unknown".into();
     };
 
@@ -705,6 +768,7 @@ fn status_for(app: &TrackedApp, installed: Option<&str>) -> String {
         UpdateStatus::NotInstalled => "not installed".into(),
         UpdateStatus::UpToDate => "up to date".into(),
         UpdateStatus::UpdateAvailable => "update available".into(),
+        UpdateStatus::Unknown => "unknown".into(),
     }
 }
 

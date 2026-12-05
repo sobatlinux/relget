@@ -112,7 +112,9 @@ fn is_foreign_distro(name: &str) -> bool {
     let has_el_token = tokens(&lower).any(|token| {
         token.len() > 2
             && token.starts_with("el")
-            && token[2..].chars().all(|character| character.is_ascii_digit())
+            && token[2..]
+                .chars()
+                .all(|character| character.is_ascii_digit())
     });
     has_el_token
 }
@@ -151,8 +153,7 @@ fn contains_arch(text: &str, arch: &str) -> bool {
 
     while let Some(index) = text[start..].find(arch) {
         let absolute = start + index;
-        let before_ok =
-            absolute == 0 || !bytes[absolute - 1].is_ascii_alphanumeric();
+        let before_ok = absolute == 0 || !bytes[absolute - 1].is_ascii_alphanumeric();
         let after = absolute + arch.len();
         let after_ok = after == bytes.len() || !bytes[after].is_ascii_alphanumeric();
 
@@ -172,7 +173,9 @@ fn distro_rank(name: &str) -> u8 {
         || tokens(&lower).any(|token| {
             token.len() > 2
                 && token.starts_with("fc")
-                && token[2..].chars().all(|character| character.is_ascii_digit())
+                && token[2..]
+                    .chars()
+                    .all(|character| character.is_ascii_digit())
         });
 
     if fedora_tagged {
@@ -272,10 +275,7 @@ mod tests {
 
     #[test]
     fn selects_aarch64_on_aarch64_hosts() {
-        let release = release(&[
-            "tool-1.0.0-1.x86_64.rpm",
-            "tool-1.0.0-1.aarch64.rpm",
-        ]);
+        let release = release(&["tool-1.0.0-1.x86_64.rpm", "tool-1.0.0-1.aarch64.rpm"]);
         let selected = select_asset(&release, &host("aarch64"), &policy()).unwrap();
 
         assert_eq!(selected.name, "tool-1.0.0-1.aarch64.rpm");
@@ -297,10 +297,7 @@ mod tests {
 
     #[test]
     fn prefers_fedora_tagged_then_generic_then_lexicographic() {
-        let assets = [
-            "tool-1.0.0-1.x86_64.rpm",
-            "tool-1.0.0-1.fc41.x86_64.rpm",
-        ];
+        let assets = ["tool-1.0.0-1.x86_64.rpm", "tool-1.0.0-1.fc41.x86_64.rpm"];
         let forward = release(&assets);
         let first = select_asset(&forward, &host("x86_64"), &policy())
             .unwrap()
@@ -319,10 +316,7 @@ mod tests {
 
     #[test]
     fn tie_break_is_stable_for_same_rank() {
-        let assets = [
-            "tool-1.0.0-1.x86_64.rpm",
-            "another-tool-1.0.0-1.x86_64.rpm",
-        ];
+        let assets = ["tool-1.0.0-1.x86_64.rpm", "another-tool-1.0.0-1.x86_64.rpm"];
         let forward = release(&assets);
         let first = select_asset(&forward, &host("x86_64"), &policy())
             .unwrap()
@@ -342,10 +336,7 @@ mod tests {
 
     #[test]
     fn override_selects_one_asset_regardless_of_host_arch() {
-        let release = release(&[
-            "tool-1.0.0-1.x86_64.rpm",
-            "tool-1.0.0-1.aarch64.rpm",
-        ]);
+        let release = release(&["tool-1.0.0-1.x86_64.rpm", "tool-1.0.0-1.aarch64.rpm"]);
         let policy = SelectionPolicy {
             asset_override: Some("aarch64".into()),
             ..SelectionPolicy::default()
@@ -371,10 +362,7 @@ mod tests {
 
     #[test]
     fn override_with_multiple_matches_is_an_error() {
-        let release = release(&[
-            "tool-1.0.0-1.x86_64.rpm",
-            "tool-1.0.0-2.x86_64.rpm",
-        ]);
+        let release = release(&["tool-1.0.0-1.x86_64.rpm", "tool-1.0.0-2.x86_64.rpm"]);
         let policy = SelectionPolicy {
             asset_override: Some("tool".into()),
             ..SelectionPolicy::default()

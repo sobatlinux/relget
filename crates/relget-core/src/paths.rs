@@ -17,10 +17,13 @@ pub struct Paths {
 impl Paths {
     /// Resolve the standard user directories (`$XDG_DATA_HOME/relget`, ...).
     pub fn resolve() -> Result<Self> {
-        let dirs = ProjectDirs::from("", "", APP_NAME).ok_or_else(|| {
-            RelgetError::State("could not determine XDG base directories".into())
-        })?;
-        Ok(Self::new(dirs.data_dir(), dirs.config_dir(), dirs.cache_dir()))
+        let dirs = ProjectDirs::from("", "", APP_NAME)
+            .ok_or_else(|| RelgetError::State("could not determine XDG base directories".into()))?;
+        Ok(Self::new(
+            dirs.data_dir(),
+            dirs.config_dir(),
+            dirs.cache_dir(),
+        ))
     }
 
     /// Build a set of paths from explicit roots; useful for tests.
@@ -75,7 +78,11 @@ mod tests {
 
     #[test]
     fn derived_paths_live_under_the_data_and_cache_roots() {
-        let paths = Paths::new("/tmp/relget-data", "/tmp/relget-config", "/tmp/relget-cache");
+        let paths = Paths::new(
+            "/tmp/relget-data",
+            "/tmp/relget-config",
+            "/tmp/relget-cache",
+        );
         assert_eq!(paths.db_path(), PathBuf::from("/tmp/relget-data/relget.db"));
         assert_eq!(
             paths.lock_path(),

@@ -19,7 +19,7 @@ impl StateLock {
     pub fn acquire(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let file = open_lock_file(path)?;
-        file.lock_exclusive().map_err(|error| lock_error(path, error))?;
+        FileExt::lock_exclusive(&file).map_err(|error| lock_error(path, error))?;
         Ok(Self {
             file,
             path: path.to_path_buf(),
@@ -32,7 +32,7 @@ impl StateLock {
     pub fn try_acquire(path: impl AsRef<Path>) -> Result<Option<Self>> {
         let path = path.as_ref();
         let file = open_lock_file(path)?;
-        match file.try_lock_exclusive() {
+        match FileExt::try_lock_exclusive(&file) {
             Ok(()) => Ok(Some(Self {
                 file,
                 path: path.to_path_buf(),
@@ -49,7 +49,7 @@ impl StateLock {
 
 impl Drop for StateLock {
     fn drop(&mut self) {
-        let _ = self.file.unlock();
+        let _ = FileExt::unlock(&self.file);
     }
 }
 

@@ -20,8 +20,8 @@ pub fn parse_host(os_release: &str, uname_machine: &str, rpm_ostree: bool) -> Ho
 /// `RELGET_OS_RELEASE` and `RELGET_OSTREE` exist so tests can simulate other
 /// hosts without touching the machine.
 pub fn detect_host() -> Result<HostProfile> {
-    let os_release_path = std::env::var("RELGET_OS_RELEASE")
-        .unwrap_or_else(|_| "/etc/os-release".to_owned());
+    let os_release_path =
+        std::env::var("RELGET_OS_RELEASE").unwrap_or_else(|_| "/etc/os-release".to_owned());
     let os_release = std::fs::read_to_string(os_release_path).unwrap_or_default();
     let machine = std::process::Command::new("uname")
         .arg("-m")
@@ -59,13 +59,7 @@ fn field(contents: &str, key: &str) -> Option<String> {
         if name.trim() != key {
             return None;
         }
-        Some(
-            value
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .to_owned(),
-        )
+        Some(value.trim().trim_matches('"').trim_matches('\'').to_owned())
     })
 }
 

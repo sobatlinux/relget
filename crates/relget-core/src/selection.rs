@@ -16,9 +16,7 @@ pub fn select_release<'a>(
         .collect();
 
     if candidates.is_empty() {
-        return Err(RelgetError::Resolution(
-            "no eligible releases found".into(),
-        ));
+        return Err(RelgetError::Resolution("no eligible releases found".into()));
     }
 
     candidates.sort_by(|left, right| {

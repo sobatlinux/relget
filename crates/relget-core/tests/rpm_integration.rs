@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use relget_core::rpm::{check_signature, query_installed, query_rpm_file, verify_rpm};
+use relget_core::rpm::{
+    check_signature, query_installed, query_prefix, query_rpm_file, verify_rpm,
+};
 
 fn rpm_available() -> bool {
     Command::new("rpm")
@@ -48,6 +50,27 @@ fn queries_and_verifies_a_real_rpm_file() {
 
     let signature = check_signature(&path).expect("checksig should run");
     eprintln!("signature status for {}: {signature:?}", path.display());
+}
+
+#[test]
+fn parses_a_real_rpm_prefix() {
+    if !rpm_available() {
+        eprintln!("skipping: rpm is not available");
+        return;
+    }
+
+    let Some(path) = find_cached_rpm() else {
+        eprintln!("skipping: no cached rpm found");
+        return;
+    };
+
+    let bytes = std::fs::read(&path).expect("read cached rpm");
+    let prefix = &bytes[..bytes.len().min(64 * 1024)];
+    let package = query_prefix(prefix).expect("a 64 KiB prefix should parse");
+
+    assert!(!package.name.is_empty());
+    assert!(!package.evr.version.is_empty());
+    assert!(query_prefix(b"this is not an rpm").is_err());
 }
 
 fn find_cached_rpm() -> Option<PathBuf> {
