@@ -421,8 +421,12 @@ fn upgrade_one(
     }
 
     let destination = paths.rpm_cache_dir().join(safe_file_name(&asset.name));
-    println!("{}: downloading {}", app.id, asset.name);
-    download::download(&asset.url, &destination)?;
+    if cached_asset_matches(&destination, asset.digest.as_deref()) {
+        println!("{}: using cached {}", app.id, destination.display());
+    } else {
+        println!("{}: downloading {}", app.id, asset.name);
+        download::download(&asset.url, &destination)?;
+    }
 
     let plan = dnf::install_plan(&destination, asset.digest.as_deref(), dnf)?;
     if plan.action == PlanAction::UpToDate {
@@ -666,6 +670,23 @@ fn safe_file_name(name: &str) -> String {
     }
 }
 
+/// Reuse a cached RPM only when the source published a digest that matches it.
+fn cached_asset_matches(path: &std::path::Path, expected_digest: Option<&str>) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+
+    let Some(expected) = expected_digest else {
+        return false;
+    };
+    let expected = expected.strip_prefix("sha256:").unwrap_or(expected);
+
+    match rpm::sha256_file(path) {
+        Ok(actual) => actual.eq_ignore_ascii_case(expected),
+        Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -704,5 +725,22 @@ mod tests {
         assert_eq!(safe_file_name("../../etc/passwd"), "passwd");
         assert_eq!(safe_file_name("tool.rpm"), "tool.rpm");
         assert_eq!(safe_file_name(".."), "package.rpm");
+    }
+
+    #[test]
+    fn cache_reuse_requires_a_matching_published_digest() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("tool.rpm");
+        std::fs::write(&path, b"hello").unwrap();
+        let digest = relget_core::rpm::sha256_file(&path).unwrap();
+        let matching = format!("sha256:{digest}");
+
+        assert!(cached_asset_matches(&path, Some(&matching)));
+        assert!(!cached_asset_matches(&path, Some("sha256:deadbeef")));
+        assert!(!cached_asset_matches(&path, None));
+        assert!(!cached_asset_matches(
+            &temp.path().join("missing"),
+            Some(&matching)
+        ));
     }
 }

@@ -49,7 +49,7 @@
 ## 7. Integration and safety checks
 
 - [x] 7.1 Verify the unsupported-host guard blocks before any download on a simulated non-Fedora and RPM-OSTree host.
-- [ ] 7.2 Run an end-to-end add/resolve/install/check/upgrade/remove against a real GitHub RPM on Fedora and verify rpm owns the package and state is consistent after each step.
+- [x] 7.2 Run an end-to-end add/resolve/install/check/upgrade/remove against a real GitHub RPM on Fedora and verify rpm owns the package and state is consistent after each step.
 - [x] 7.3 Verify rate-limit and network-failure paths leave cached data intact and produce the documented errors.
 - [x] 7.4 Document known limitations (no rollback, distro may supersede upstream packages, unsigned vendor RPMs) and verify the README warnings match observed behavior.
 

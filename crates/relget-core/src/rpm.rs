@@ -218,19 +218,30 @@ fn parse_package_line(line: &str) -> Result<RpmPackage> {
 
 fn classify_signature(text: &str, success: bool) -> SignatureStatus {
     let lower = text.to_ascii_lowercase();
+    let lines: Vec<&str> = lower.lines().collect();
 
     if lower.contains("nokey") {
         return SignatureStatus::UnknownKey;
     }
-    if lower.contains("bad") || lower.contains("not ok") || lower.contains("missing") {
+    if lines.iter().any(|line| {
+        line.contains("bad") || line.contains("not ok") || line.contains("missing")
+    }) {
         return SignatureStatus::Failed {
             detail: first_line(text),
         };
     }
-    if lower.contains("signature") && lower.contains("ok") {
+    // A signed package reports a signature line ending in OK. An unsigned one
+    // reports "signature: NOTFOUND" plus digest lines that also contain "OK",
+    // so the check has to be line-aware.
+    if lines.iter().any(|line| {
+        line.contains("signature") && line.contains("ok") && !line.contains("notfound")
+    }) {
         return SignatureStatus::Ok;
     }
-    if lower.contains("digest") && lower.contains("ok") {
+    if lines
+        .iter()
+        .any(|line| line.contains("digest") && line.contains("ok"))
+    {
         return SignatureStatus::Unsigned;
     }
     if success {
@@ -280,6 +291,15 @@ mod tests {
 
         let unsigned = "digests OK";
         assert_eq!(classify_signature(unsigned, true), SignatureStatus::Unsigned);
+
+        let unsigned_with_notfound = "Header OpenPGP DSA signature: NOTFOUND\n\
+            Header OpenPGP RSA signature: NOTFOUND\n\
+            Header SHA256 digest: OK\n\
+            Payload SHA256 digest: OK";
+        assert_eq!(
+            classify_signature(unsigned_with_notfound, true),
+            SignatureStatus::Unsigned
+        );
 
         let bad = "Header SHA256 digest: BAD";
         assert!(matches!(
