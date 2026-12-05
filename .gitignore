@@ -1,0 +1,15 @@
+# Rust build output
+/target
+**/*.rs.bk
+
+# Local relget state
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,86 @@
+# Spec Delta
+
+## Purpose
+
+Applies and inspects RPM package changes on traditional Fedora through dnf5, so the system package database remains authoritative for files, dependencies, and removal.
+
+## ADDED Requirements
+
+### Requirement: Require a supported host
+The system SHALL verify before any download or package change that the host is traditional Fedora with `dnf5` and `rpm` available. It SHALL refuse RPM-OSTree/Atomic systems and other distributions with an actionable message.
+
+#### Scenario: Supported Fedora host
+- **WHEN** the host is traditional Fedora with dnf5 and rpm
+- **THEN** the system proceeds with resolution and installation
+
+#### Scenario: Immutable or non-Fedora host
+- **WHEN** the host is RPM-OSTree/Atomic or not Fedora
+- **THEN** the system exits non-zero with an explanation and makes no changes
+
+### Requirement: Preview the transaction before changing the system
+The system SHALL produce an install plan for a local RPM that includes the package name, version, architecture, signature and checksum status, dependencies to be installed, and any packages that would be upgraded, removed, or conflict. The preview SHALL not change the system.
+
+#### Scenario: Show a plan
+- **WHEN** the user requests installation of a resolved RPM
+- **THEN** the system displays the plan and waits for confirmation
+
+#### Scenario: Missing dependency
+- **WHEN** the package requires a dependency that no enabled repository provides
+- **THEN** the preview reports the unresolvable dependency and the install does not proceed
+
+### Requirement: Confirm before any root-level change
+The system SHALL require explicit confirmation before installing, upgrading, or removing a package, and SHALL allow a non-interactive override for scripts. Declining SHALL leave the system unchanged.
+
+#### Scenario: User declines
+- **WHEN** the user declines the confirmation prompt
+- **THEN** no package operation runs and the tracked state is unchanged
+
+### Requirement: Install a local RPM through dnf5
+The system SHALL run as the invoking user and escalate only the package-manager operation. On confirmation it SHALL install the RPM through `dnf5`, record the resulting package name, version, and transaction identifier on success, and record nothing on failure while surfacing the package manager's error output.
+
+#### Scenario: Successful install
+- **WHEN** the user confirms a valid RPM
+- **THEN** dnf5 installs it, the package identity is recorded, and the app is reported as installed
+
+#### Scenario: Package manager failure
+- **WHEN** dnf5 fails during the transaction
+- **THEN** the system reports the failure, does not record an installation, and leaves tracking intact
+
+### Requirement: Read installed state and compare with RPM version rules
+The system SHALL query the installed package for its name and epoch, version, and release, and SHALL compare versions using RPM version ordering rather than semantic versioning.
+
+#### Scenario: Compare a candidate version
+- **WHEN** the selected upstream package version is compared with the installed version
+- **THEN** the result follows RPM ordering, including epoch and release handling
+
+### Requirement: Report no update when the candidate is not newer
+The system SHALL treat an application as up to date when the selected package version is equal to or not newer than the installed version under RPM ordering, and SHALL not reinstall it.
+
+#### Scenario: Same version
+- **WHEN** the selected release resolves to the installed package version
+- **THEN** `check` reports no update and `upgrade` performs no installation
+
+### Requirement: Upgrade an installed application
+The system SHALL upgrade an installed application by resolving the tracked release, previewing the transaction, and installing the newer package through dnf5 under the same confirmation and failure rules as a first install.
+
+#### Scenario: Newer release available
+- **WHEN** the tracked release resolves to a package newer than the installed version
+- **THEN** the system previews and, on confirmation, installs the upgrade and updates the recorded version
+
+### Requirement: Uninstall through dnf5
+The system SHALL uninstall a tracked package through `dnf5` by package name after confirmation, and SHALL forget the application only after the package is removed successfully.
+
+#### Scenario: Successful removal
+- **WHEN** the user confirms removal of an installed app
+- **THEN** dnf5 removes the package and the app is forgotten
+
+#### Scenario: Removal failure
+- **WHEN** dnf5 fails to remove the package
+- **THEN** the system reports the failure and keeps the app tracked
+
+### Requirement: Report verification status without importing keys
+The system SHALL report checksum availability and the result of RPM signature checking, and SHALL NOT import signing keys automatically. An unsigned or unknown-key package SHALL be shown as a warning in the plan.
+
+#### Scenario: Unsigned package
+- **WHEN** the resolved RPM has no verifiable signature
+- **THEN** the plan shows a warning and the system does not import a key
