@@ -494,11 +494,169 @@ fn install_success_tracks_the_new_source() {
         .args(["install", "github:owner/repo", "--yes"]));
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("complete"), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("download") || stderr(&output).contains("Transaction ID"),
+        "expected progress on stderr: {}",
+        stderr(&output)
+    );
 
     let state = State::open(env.database()).unwrap();
     let app = state.get_app("github:owner/repo").unwrap().unwrap();
     assert!(app.package_name.is_some());
     assert!(app.installed_evr.is_some());
+}
+
+#[test]
+fn install_json_emits_one_clean_object() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let Some(server) = rpm_server() else {
+        eprintln!("skipping: no cached, not-installed rpm found");
+        return;
+    };
+    let env = TestEnv::new();
+    let dnf = write_fake_dnf(&env, FULL_DNF_SCRIPT);
+
+    let output = run(env
+        .command()
+        .env("RELGET_GITHUB_API", &server.url)
+        .env("RELGET_DNF5", &dnf)
+        .env("RELGET_DNF5_ESCALATE", "0")
+        .args(["install", "github:owner/repo", "--json", "--yes"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let text = stdout(&output);
+    let value: serde_json::Value = serde_json::from_str(&text).expect("stdout must be JSON");
+    assert_eq!(value["id"], "github:owner/repo");
+    assert_eq!(value["action"], "installed");
+    assert!(value["package"].is_string());
+    assert!(value["evr"].is_string());
+    assert!(!text.contains("download"));
+    assert!(!text.contains("Transaction"));
+}
+
+#[test]
+fn remove_json_emits_an_object() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let Some(server) = rpm_server() else {
+        eprintln!("skipping: no cached, not-installed rpm found");
+        return;
+    };
+    let env = TestEnv::new();
+    let dnf = write_fake_dnf(&env, FULL_DNF_SCRIPT);
+
+    let output = run(env
+        .command()
+        .env("RELGET_GITHUB_API", &server.url)
+        .env("RELGET_DNF5", &dnf)
+        .env("RELGET_DNF5_ESCALATE", "0")
+        .args(["install", "github:owner/repo", "--json", "--yes"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let output = run(env
+        .command()
+        .env("RELGET_DNF5", &dnf)
+        .env("RELGET_DNF5_ESCALATE", "0")
+        .args(["remove", "github:owner/repo", "--json", "--yes"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("stdout must be JSON");
+    assert_eq!(value["id"], "github:owner/repo");
+    assert_eq!(value["action"], "removed");
+    assert!(value["package"].is_string());
+
+    let output = run(env.command().args(["list", "--json"]));
+    let apps: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert!(apps.as_array().unwrap().is_empty());
+}
+
+#[test]
+fn json_prompts_go_to_stderr_and_declining_emits_json() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let env = TestEnv::new();
+    seed_installed_app(&env, "github:owner/repo", "bash");
+
+    let output = run(env
+        .command()
+        .args(["remove", "github:owner/repo", "--json"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("stdout must be JSON");
+    assert_eq!(value["action"], "skipped");
+    assert!(stderr(&output).contains("[y/N]"));
+}
+
+#[test]
+fn upgrade_partial_json_emits_completed_outcomes() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let Some(server) = rpm_server_for(2) else {
+        eprintln!("skipping: no cached, not-installed rpm found");
+        return;
+    };
+    let env = TestEnv::new();
+    seed_app_without_package(&env, "github:owner/one");
+    seed_app_without_package(&env, "github:owner/two");
+    let dnf = write_fake_dnf(&env, PARTIAL_DNF_SCRIPT);
+    let counter = env.directory.path().join("installed-once");
+
+    let output = run(env
+        .command()
+        .env("RELGET_GITHUB_API", &server.url)
+        .env("RELGET_DNF5", &dnf)
+        .env("RELGET_DNF5_ESCALATE", "0")
+        .env("RELGET_TEST_COUNTER", &counter)
+        .args(["upgrade", "--json", "--yes"]));
+
+    assert_eq!(output.status.code(), Some(6), "{}", stderr(&output));
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("stdout must be JSON");
+    let outcomes = value.as_array().unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0]["action"], "installed");
+    assert!(stderr(&output).contains("failed"));
+}
+
+#[test]
+fn cache_json_lists_and_cleans() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let env = TestEnv::new();
+    let cache_dir = env.directory.path().join("cache/relget/rpms");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::write(cache_dir.join("tool.rpm"), b"abc").unwrap();
+
+    let output = run(env.command().args(["cache", "list", "--json"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["files"], 1);
+    assert_eq!(value["bytes"], 3);
+
+    let output = run(env.command().args(["cache", "clean", "--json"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["files"], 1);
+    assert_eq!(value["bytes"], 3);
+    assert!(!cache_dir.join("tool.rpm").exists());
 }
 
 #[test]
@@ -545,13 +703,14 @@ fn install_failure_rolls_back_the_new_source() {
     let output = run(env
         .command()
         .env("RELGET_GITHUB_API", "http://127.0.0.1:1")
-        .args(["install", "github:owner/repo", "--yes"]));
+        .args(["install", "github:owner/repo", "--json", "--yes"]));
     assert_eq!(output.status.code(), Some(5));
     assert!(
         stderr(&output).contains("removed tracking"),
         "{}",
         stderr(&output)
     );
+    assert!(stdout(&output).is_empty());
 
     let list = run(env.command().args(["list", "--json"]));
     let apps: serde_json::Value = serde_json::from_str(&stdout(&list)).unwrap();
@@ -559,6 +718,8 @@ fn install_failure_rolls_back_the_new_source() {
 }
 
 const FULL_DNF_SCRIPT: &str = "#!/bin/sh\ncase \"$*\" in\n  *install*--assumeno*) echo 'Transaction Summary:'; echo ' Installing: 1 package'; exit 1 ;;\n  *remove*--assumeno*) echo 'Transaction Summary:'; echo ' Removing: 1 package'; exit 1 ;;\n  *install*) echo 'Transaction ID: 42'; exit 0 ;;\n  *remove*) echo 'Transaction ID: 43'; exit 0 ;;\n  *) exit 0 ;;\nesac\n";
+
+const PARTIAL_DNF_SCRIPT: &str = "#!/bin/sh\ncase \"$*\" in\n  *--assumeno*) echo 'Transaction Summary:'; echo ' Installing: 1 package'; exit 1 ;;\n  *install*)\n    if [ -f \"$RELGET_TEST_COUNTER\" ]; then echo 'second install failed' >&2; exit 1; fi\n    : > \"$RELGET_TEST_COUNTER\"\n    echo 'Transaction ID: 42'\n    exit 0 ;;\n  *) exit 0 ;;\nesac\n";
 
 const PREVIEW_ONLY_DNF_SCRIPT: &str =
     "#!/bin/sh\necho 'Transaction Summary:'; echo ' Installing: 1 package'; exit 1\n";
@@ -572,6 +733,10 @@ fn write_fake_dnf(env: &TestEnv, body: &str) -> PathBuf {
 }
 
 fn rpm_server() -> Option<MockServer> {
+    rpm_server_for(1)
+}
+
+fn rpm_server_for(apps: usize) -> Option<MockServer> {
     let rpm_path = find_cached_rpm_not_installed()?;
     let rpm_bytes = std::fs::read(&rpm_path).ok()?;
     let digest = relget_core::rpm::sha256_file(&rpm_path).ok()?;
@@ -598,7 +763,13 @@ fn rpm_server() -> Option<MockServer> {
   }}
 ]"#
         );
-        vec![Response::ok(body), Response::bytes(rpm_bytes)]
+
+        let mut responses = Vec::with_capacity(apps * 2);
+        for _ in 0..apps {
+            responses.push(Response::ok(body.clone()));
+            responses.push(Response::bytes(rpm_bytes.clone()));
+        }
+        responses
     }))
 }
 

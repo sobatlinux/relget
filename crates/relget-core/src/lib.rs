@@ -5,6 +5,7 @@
 //! future GUI are thin frontends over these types.
 
 pub mod asset;
+pub mod cache;
 pub mod command;
 pub mod dnf;
 pub mod domain;
@@ -13,6 +14,7 @@ pub mod error;
 pub mod host;
 pub mod lock;
 pub mod paths;
+pub mod progress;
 pub mod rpm;
 pub mod selection;
 pub mod source;

@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use relget_core::asset::select_asset;
+use relget_core::cache::{clean as clean_cache, inspect as inspect_cache, CacheReport};
 use relget_core::dnf::{self, Dnf5, PlanAction};
 use relget_core::domain::{
     Asset, AssetMetadata, HostProfile, InstallRecord, SelectionPolicy, SourceConfig, TrackedApp,
@@ -15,6 +16,7 @@ use relget_core::error::{RelgetError, Result};
 use relget_core::host;
 use relget_core::lock::StateLock;
 use relget_core::paths::Paths;
+use relget_core::progress::{NoProgress, Progress};
 use relget_core::rpm;
 use relget_core::selection::select_release;
 use relget_core::source::github::GitHubClient;
@@ -61,6 +63,8 @@ enum CliCommand {
         /// Do not ask for confirmation
         #[arg(long)]
         yes: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// List tracked applications
     List {
@@ -85,6 +89,8 @@ enum CliCommand {
         /// Do not ask for confirmation
         #[arg(long)]
         yes: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Uninstall an application and forget it
     Remove {
@@ -92,9 +98,30 @@ enum CliCommand {
         /// Do not ask for confirmation
         #[arg(long)]
         yes: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect or clean the downloaded RPM cache
+    Cache {
+        #[command(subcommand)]
+        action: CacheAction,
     },
     /// Stop tracking an application without uninstalling it
     Untrack { app: String },
+}
+
+#[derive(Subcommand)]
+enum CacheAction {
+    /// Show cached file count and size
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove cached RPM and partial-download files
+    Clean {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -132,20 +159,54 @@ fn run() -> Result<()> {
             asset,
             prerelease,
             yes,
+            json: as_json,
         } => install(
-            &mut state, &paths, &profile, &target, asset, prerelease, yes,
+            &mut state, &paths, &profile, &target, asset, prerelease, yes, as_json,
         ),
         CliCommand::List { json: as_json } => list(&state, as_json),
         CliCommand::Resolve { app, json: as_json } => resolve(&state, &profile, &app, as_json),
         CliCommand::Check { app, json: as_json } => {
             check(&mut state, &profile, app.as_deref(), as_json)
         }
-        CliCommand::Upgrade { app, yes } => {
-            upgrade(&mut state, &paths, &profile, app.as_deref(), yes)
-        }
-        CliCommand::Remove { app, yes } => remove(&mut state, &app, yes),
+        CliCommand::Upgrade {
+            app,
+            yes,
+            json: as_json,
+        } => upgrade(&mut state, &paths, &profile, app.as_deref(), yes, as_json),
+        CliCommand::Remove {
+            app,
+            yes,
+            json: as_json,
+        } => remove(&mut state, &app, yes, as_json),
+        CliCommand::Cache { action } => cache_command(&paths, action),
         CliCommand::Untrack { app } => untrack(&mut state, &app),
     }
+}
+
+fn cache_command(paths: &Paths, action: CacheAction) -> Result<()> {
+    match action {
+        CacheAction::List { json } => {
+            let report = inspect_cache(&paths.rpm_cache_dir())?;
+            print_cache_report(&report, json, "cached")
+        }
+        CacheAction::Clean { json } => {
+            let report = clean_cache(&paths.rpm_cache_dir())?;
+            print_cache_report(&report, json, "removed")
+        }
+    }
+}
+
+fn print_cache_report(report: &CacheReport, json: bool, label: &str) -> Result<()> {
+    if json {
+        return print_json(report);
+    }
+
+    println!(
+        "{label} {} files, {}",
+        report.files,
+        human_size(report.bytes)
+    );
+    Ok(())
 }
 
 fn add(
@@ -199,6 +260,7 @@ fn new_app(source: SourceConfig, asset_override: Option<String>, prereleases: bo
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install(
     state: &mut State,
     paths: &Paths,
@@ -207,6 +269,7 @@ fn install(
     asset_override: Option<String>,
     prereleases: bool,
     yes: bool,
+    json: bool,
 ) -> Result<()> {
     let (app, created) = match lookup_app(state, target)? {
         Some(app) => {
@@ -231,14 +294,22 @@ fn install(
         }
     };
 
-    match install_app(state, paths, profile, &app, yes) {
-        Ok(UpgradeResult::Installed) | Ok(UpgradeResult::UpToDate) => Ok(()),
-        Ok(UpgradeResult::Skipped) => {
-            if created {
+    let mut progress = progress_for(json);
+
+    match install_app(state, paths, profile, &app, yes, &mut *progress, json) {
+        Ok(result) => {
+            if created && matches!(&result, UpgradeResult::Skipped { .. }) {
                 state.delete_app(&app.id)?;
-                println!("not installed; removed tracking for {}", app.id);
+                if !json {
+                    println!("not installed; removed tracking for {}", app.id);
+                }
             }
-            Ok(())
+
+            if json {
+                print_json(&upgrade_outcome(&app.id, &result))
+            } else {
+                Ok(())
+            }
         }
         Err(error) => {
             if created {
@@ -259,10 +330,88 @@ fn install_app(
     profile: &HostProfile,
     app: &TrackedApp,
     yes: bool,
+    progress: &mut dyn Progress,
+    quiet: bool,
 ) -> Result<UpgradeResult> {
     let client = GitHubClient::from_env()?;
     let dnf = Dnf5::system();
-    upgrade_one(state, paths, profile, &client, &dnf, app, yes)
+    upgrade_one(
+        state, paths, profile, &client, &dnf, app, yes, progress, quiet,
+    )
+}
+
+fn progress_for(json: bool) -> Box<dyn Progress> {
+    if json {
+        Box::new(NoProgress)
+    } else {
+        Box::new(StderrProgress::new())
+    }
+}
+
+struct StderrProgress {
+    interactive: bool,
+    last_percent: Option<u64>,
+    last_bytes: u64,
+    finished: bool,
+}
+
+impl StderrProgress {
+    fn new() -> Self {
+        Self {
+            interactive: io::stderr().is_terminal(),
+            last_percent: None,
+            last_bytes: 0,
+            finished: false,
+        }
+    }
+}
+
+impl Progress for StderrProgress {
+    fn download(&mut self, downloaded: u64, total: Option<u64>) {
+        if self.finished {
+            return;
+        }
+
+        if let Some(total) = total.filter(|total| *total > 0) {
+            let percent = (downloaded.saturating_mul(100) / total).min(100);
+
+            if self.interactive {
+                if self.last_percent != Some(percent) || downloaded >= total {
+                    eprint!(
+                        "\r  download {percent:>3}% ({} / {})",
+                        human_size(downloaded),
+                        human_size(total)
+                    );
+                    self.last_percent = Some(percent);
+                }
+                if downloaded >= total {
+                    eprintln!();
+                    self.finished = true;
+                }
+            } else {
+                let step = percent / 10;
+                if self.last_percent != Some(step) || downloaded >= total {
+                    eprintln!(
+                        "  download {percent:>3}% ({} / {})",
+                        human_size(downloaded),
+                        human_size(total)
+                    );
+                    self.last_percent = Some(step);
+                }
+                if downloaded >= total {
+                    self.finished = true;
+                }
+            }
+        } else if self.last_bytes == 0 || downloaded.saturating_sub(self.last_bytes) >= 1024 * 1024
+        {
+            eprintln!("  downloaded {}", human_size(downloaded));
+            self.last_bytes = downloaded;
+        }
+    }
+
+    fn transaction_line(&mut self, line: &str) {
+        eprintln!("{line}");
+    }
 }
 
 #[derive(Serialize)]
@@ -527,23 +676,46 @@ fn upgrade(
     profile: &HostProfile,
     needle: Option<&str>,
     yes: bool,
+    json: bool,
 ) -> Result<()> {
     let apps = select_apps(state, needle)?;
 
     if apps.is_empty() {
+        if json {
+            return print_json(&Vec::<MutationOutcome>::new());
+        }
         println!("no tracked applications");
         return Ok(());
     }
 
     let client = GitHubClient::from_env()?;
     let dnf = Dnf5::system();
+    let mut progress = progress_for(json);
+    let mut outcomes = Vec::new();
     let mut failures = 0;
 
     for app in apps {
-        if let Err(error) = upgrade_one(state, paths, profile, &client, &dnf, &app, yes) {
-            eprintln!("error: {}: {error}", app.id);
-            failures += 1;
+        match upgrade_one(
+            state,
+            paths,
+            profile,
+            &client,
+            &dnf,
+            &app,
+            yes,
+            &mut *progress,
+            json,
+        ) {
+            Ok(result) => outcomes.push(upgrade_outcome(&app.id, &result)),
+            Err(error) => {
+                eprintln!("error: {}: {error}", app.id);
+                failures += 1;
+            }
         }
+    }
+
+    if json {
+        print_json(&outcomes)?;
     }
 
     if failures > 0 {
@@ -555,13 +727,70 @@ fn upgrade(
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum UpgradeResult {
-    Installed,
-    UpToDate,
-    Skipped,
+    Installed {
+        action: PlanAction,
+        package: String,
+        evr: String,
+        transaction_id: Option<String>,
+    },
+    UpToDate {
+        package: String,
+        evr: String,
+    },
+    Skipped {
+        package: String,
+        evr: String,
+    },
 }
 
+#[derive(Serialize)]
+struct MutationOutcome {
+    id: String,
+    action: String,
+    package: Option<String>,
+    evr: Option<String>,
+    transaction_id: Option<String>,
+}
+
+fn upgrade_outcome(id: &str, result: &UpgradeResult) -> MutationOutcome {
+    match result {
+        UpgradeResult::Installed {
+            action,
+            package,
+            evr,
+            transaction_id,
+        } => MutationOutcome {
+            id: id.to_owned(),
+            action: match action {
+                PlanAction::Install => "installed",
+                PlanAction::Upgrade => "upgraded",
+                PlanAction::UpToDate => "up_to_date",
+            }
+            .to_owned(),
+            package: Some(package.clone()),
+            evr: Some(evr.clone()),
+            transaction_id: transaction_id.clone(),
+        },
+        UpgradeResult::UpToDate { package, evr } => MutationOutcome {
+            id: id.to_owned(),
+            action: "up_to_date".into(),
+            package: Some(package.clone()),
+            evr: Some(evr.clone()),
+            transaction_id: None,
+        },
+        UpgradeResult::Skipped { package, evr } => MutationOutcome {
+            id: id.to_owned(),
+            action: "skipped".into(),
+            package: Some(package.clone()),
+            evr: Some(evr.clone()),
+            transaction_id: None,
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn upgrade_one(
     state: &mut State,
     paths: &Paths,
@@ -570,6 +799,8 @@ fn upgrade_one(
     dnf: &Dnf5,
     app: &TrackedApp,
     yes: bool,
+    progress: &mut dyn Progress,
+    quiet: bool,
 ) -> Result<UpgradeResult> {
     let fetched = fetch_releases(client, state, app)?;
     let release = select_release(&fetched.releases, &app.policy)?;
@@ -590,16 +821,30 @@ fn upgrade_one(
 
     let destination = paths.rpm_cache_dir().join(safe_file_name(&asset.name));
     if cached_asset_matches(&destination, asset.digest.as_deref()) {
-        println!("{}: using cached {}", app.id, destination.display());
+        if !quiet {
+            println!("{}: using cached {}", app.id, destination.display());
+        }
     } else {
-        println!("{}: downloading {}", app.id, asset.name);
-        download::download(&asset.url, &destination)?;
+        if !quiet {
+            println!("{}: downloading {}", app.id, asset.name);
+        }
+        let total = if asset.size > 0 {
+            Some(asset.size)
+        } else {
+            None
+        };
+        download::download_with_progress(&asset.url, &destination, total, progress)?;
     }
 
     let plan = dnf::install_plan(&destination, asset.digest.as_deref(), dnf)?;
     if plan.action == PlanAction::UpToDate {
-        println!("{}: already up to date ({})", app.id, plan.package.evr);
-        return Ok(UpgradeResult::UpToDate);
+        if !quiet {
+            println!("{}: already up to date ({})", app.id, plan.package.evr);
+        }
+        return Ok(UpgradeResult::UpToDate {
+            package: plan.package.name,
+            evr: plan.package.evr.to_string(),
+        });
     }
 
     let previous = state.previous_sha256(&app.id, &plan.package.evr.to_string())?;
@@ -610,7 +855,9 @@ fn upgrade_one(
         );
     }
 
-    println!("{plan}");
+    if !quiet {
+        println!("{plan}");
+    }
 
     if !yes
         && !confirm(&format!(
@@ -618,11 +865,16 @@ fn upgrade_one(
             plan.action, plan.package.evr
         ))?
     {
-        println!("{}: skipped", app.id);
-        return Ok(UpgradeResult::Skipped);
+        if !quiet {
+            println!("{}: skipped", app.id);
+        }
+        return Ok(UpgradeResult::Skipped {
+            package: plan.package.name,
+            evr: plan.package.evr.to_string(),
+        });
     }
 
-    let outcome = dnf.execute(&plan, true)?;
+    let outcome = dnf.execute(&plan, true, progress)?;
     state.record_install(&InstallRecord {
         app_id: app.id.clone(),
         package_name: outcome.package.name.clone(),
@@ -632,15 +884,22 @@ fn upgrade_one(
         sha256: plan.verification.sha256.clone(),
         installed_at: now_rfc3339(),
     })?;
-    println!(
-        "{}: {} {} complete",
-        app.id, outcome.action, outcome.package.evr
-    );
+    if !quiet {
+        println!(
+            "{}: {} {} complete",
+            app.id, outcome.action, outcome.package.evr
+        );
+    }
 
-    Ok(UpgradeResult::Installed)
+    Ok(UpgradeResult::Installed {
+        action: outcome.action,
+        package: outcome.package.name,
+        evr: outcome.package.evr.to_string(),
+        transaction_id: outcome.transaction_id,
+    })
 }
 
-fn remove(state: &mut State, needle: &str, yes: bool) -> Result<()> {
+fn remove(state: &mut State, needle: &str, yes: bool, json: bool) -> Result<()> {
     let app = find_app(state, needle)?;
     let Some(package) = app.package_name.clone() else {
         return Err(RelgetError::Usage(format!(
@@ -649,14 +908,32 @@ fn remove(state: &mut State, needle: &str, yes: bool) -> Result<()> {
         )));
     };
 
-    println!("remove {} ({package})", app.id);
+    if !json {
+        println!("remove {} ({package})", app.id);
+    }
+
     if !yes && !confirm(&format!("Uninstall {package}? [y/N] "))? {
+        if json {
+            return print_json(&json!({ "id": app.id, "action": "skipped" }));
+        }
         println!("skipped");
         return Ok(());
     }
 
-    let outcome = Dnf5::system().remove(&package, true)?;
+    let mut progress = progress_for(json);
+    let outcome = Dnf5::system().remove(&package, true, &mut *progress)?;
     state.delete_app(&app.id)?;
+
+    if json {
+        return print_json(&MutationOutcome {
+            id: app.id,
+            action: "removed".into(),
+            package: Some(package),
+            evr: app.installed_evr,
+            transaction_id: outcome.transaction_id,
+        });
+    }
+
     println!(
         "removed {package} (transaction {})",
         outcome.transaction_id.as_deref().unwrap_or("unknown")
@@ -803,8 +1080,8 @@ fn parse_github_source(input: &str) -> Result<SourceConfig> {
 }
 
 fn confirm(prompt: &str) -> Result<bool> {
-    print!("{prompt}");
-    io::stdout().flush()?;
+    eprint!("{prompt}");
+    io::stderr().flush()?;
 
     let mut line = String::new();
     io::stdin().read_line(&mut line)?;

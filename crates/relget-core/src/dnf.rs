@@ -2,8 +2,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::command;
+use crate::command::{self, StreamedOutput};
 use crate::error::{RelgetError, Result};
+use crate::progress::Progress;
 use crate::rpm::{self, RpmPackage, SignatureStatus, VerificationReport};
 use crate::version::{update_status, Evr, UpdateStatus};
 
@@ -151,6 +152,25 @@ impl Dnf5 {
         command::run_with_env(&program, &argv, &envs)
     }
 
+    fn run_streaming(
+        &self,
+        args: &[&str],
+        privileged: bool,
+        progress: &mut dyn Progress,
+    ) -> Result<StreamedOutput> {
+        let (program, argv) = self.command_spec(args, privileged);
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let envs: Vec<(&str, &str)> = self
+            .env
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+
+        command::run_streaming(&program, &argv, &envs, &mut |line| {
+            progress.transaction_line(line);
+        })
+    }
+
     /// Preview installing a local RPM. Never privileged and never changes state.
     pub fn preview_install(&self, path: &Path) -> Result<String> {
         let path = path
@@ -199,7 +219,12 @@ impl Dnf5 {
     /// `confirmed` is the real safety gate; callers obtain it from the user.
     /// Local package signature checking is disabled for dnf5 because relget
     /// reports it separately and must never import keys automatically.
-    pub fn execute(&self, plan: &InstallPlan, confirmed: bool) -> Result<InstallOutcome> {
+    pub fn execute(
+        &self,
+        plan: &InstallPlan,
+        confirmed: bool,
+        progress: &mut dyn Progress,
+    ) -> Result<InstallOutcome> {
         if !confirmed {
             return Err(RelgetError::Usage("installation was not confirmed".into()));
         }
@@ -215,27 +240,33 @@ impl Dnf5 {
             .rpm_path
             .to_str()
             .ok_or_else(|| RelgetError::Resolution("RPM path is not valid UTF-8".into()))?;
-        let output = self.run(
+        let output = self.run_streaming(
             &["-y", "--setopt=localpkg_gpgcheck=0", "install", path],
             true,
+            progress,
         )?;
 
         if !output.status.success() {
             return Err(RelgetError::PackageManager(format!(
                 "dnf5 install failed: {}",
-                tail(&combine(&output), 12)
+                tail(&combine_streamed(&output), 12)
             )));
         }
 
         Ok(InstallOutcome {
             action: plan.action,
             package: plan.package.clone(),
-            transaction_id: parse_transaction_id(&combine(&output)),
+            transaction_id: parse_transaction_id(&combine_streamed(&output)),
         })
     }
 
     /// Remove a package by name after confirmation.
-    pub fn remove(&self, package: &str, confirmed: bool) -> Result<RemovalOutcome> {
+    pub fn remove(
+        &self,
+        package: &str,
+        confirmed: bool,
+        progress: &mut dyn Progress,
+    ) -> Result<RemovalOutcome> {
         if !confirmed {
             return Err(RelgetError::Usage("removal was not confirmed".into()));
         }
@@ -243,17 +274,17 @@ impl Dnf5 {
         self.preview_remove(package)?;
         self.ensure_not_root_for_escalation()?;
 
-        let output = self.run(&["-y", "remove", package], true)?;
+        let output = self.run_streaming(&["-y", "remove", package], true, progress)?;
         if !output.status.success() {
             return Err(RelgetError::PackageManager(format!(
                 "dnf5 remove failed: {}",
-                tail(&combine(&output), 12)
+                tail(&combine_streamed(&output), 12)
             )));
         }
 
         Ok(RemovalOutcome {
             package: package.to_owned(),
-            transaction_id: parse_transaction_id(&combine(&output)),
+            transaction_id: parse_transaction_id(&combine_streamed(&output)),
         })
     }
 }
@@ -304,6 +335,12 @@ fn signature_label(status: &SignatureStatus) -> &'static str {
 
 fn combine(output: &Output) -> String {
     format!("{}\n{}", command::stdout(output), command::stderr(output))
+        .trim()
+        .to_owned()
+}
+
+fn combine_streamed(output: &StreamedOutput) -> String {
+    format!("{}\n{}", output.stdout, output.stderr)
         .trim()
         .to_owned()
 }
@@ -377,6 +414,7 @@ fn parse_transaction_id(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::progress::NoProgress;
     use std::os::unix::fs::PermissionsExt;
 
     fn script(directory: &Path, name: &str, body: &str) {
@@ -505,7 +543,11 @@ mod tests {
         let dnf = Dnf5::for_tests(temp.path());
 
         let error = dnf
-            .execute(&plan(PlanAction::Install, temp.path().join("x.rpm")), false)
+            .execute(
+                &plan(PlanAction::Install, temp.path().join("x.rpm")),
+                false,
+                &mut NoProgress,
+            )
             .unwrap_err();
 
         assert!(matches!(error, RelgetError::Usage(_)));
@@ -523,11 +565,56 @@ mod tests {
         let dnf = Dnf5::for_tests(temp.path());
 
         let outcome = dnf
-            .execute(&plan(PlanAction::Install, temp.path().join("x.rpm")), true)
+            .execute(
+                &plan(PlanAction::Install, temp.path().join("x.rpm")),
+                true,
+                &mut NoProgress,
+            )
             .unwrap();
 
         assert_eq!(outcome.package.name, "tool");
         assert_eq!(outcome.transaction_id, Some("42".into()));
+    }
+
+    #[derive(Default)]
+    struct LineRecorder {
+        lines: Vec<String>,
+    }
+
+    impl Progress for LineRecorder {
+        fn download(&mut self, _downloaded: u64, _total: Option<u64>) {}
+
+        fn transaction_line(&mut self, line: &str) {
+            self.lines.push(line.to_owned());
+        }
+    }
+
+    #[test]
+    fn execute_forwards_transaction_lines_to_progress() {
+        let temp = tempfile::tempdir().unwrap();
+        script(
+            temp.path(),
+            "dnf5",
+            "#!/bin/sh\necho 'Transaction Summary:'\necho ' Installing: 1 package'\necho 'Transaction ID: 42'\nexit 0\n",
+        );
+        let dnf = Dnf5::for_tests(temp.path());
+        let mut recorder = LineRecorder::default();
+
+        dnf.execute(
+            &plan(PlanAction::Install, temp.path().join("x.rpm")),
+            true,
+            &mut recorder,
+        )
+        .unwrap();
+
+        assert!(recorder
+            .lines
+            .iter()
+            .any(|line| line.contains("Transaction Summary")));
+        assert!(recorder
+            .lines
+            .iter()
+            .any(|line| line.contains("Installing")));
     }
 
     #[test]
@@ -541,7 +628,11 @@ mod tests {
         let dnf = Dnf5::for_tests(temp.path());
 
         let error = dnf
-            .execute(&plan(PlanAction::Install, temp.path().join("x.rpm")), true)
+            .execute(
+                &plan(PlanAction::Install, temp.path().join("x.rpm")),
+                true,
+                &mut NoProgress,
+            )
             .unwrap_err();
 
         assert!(matches!(error, RelgetError::PackageManager(_)));
@@ -573,7 +664,7 @@ mod tests {
         );
         let dnf = Dnf5::for_tests(temp.path());
 
-        let outcome = dnf.remove("tool", true).unwrap();
+        let outcome = dnf.remove("tool", true, &mut NoProgress).unwrap();
 
         assert_eq!(outcome.package, "tool");
         assert_eq!(outcome.transaction_id, Some("7".into()));
@@ -589,7 +680,7 @@ mod tests {
         );
         let dnf = Dnf5::for_tests(temp.path());
 
-        let error = dnf.remove("tool", true).unwrap_err();
+        let error = dnf.remove("tool", true, &mut NoProgress).unwrap_err();
 
         assert!(matches!(error, RelgetError::Resolution(_)));
     }
@@ -605,7 +696,7 @@ mod tests {
         );
         let dnf = Dnf5::for_tests(temp.path());
 
-        let error = dnf.remove("tool", false).unwrap_err();
+        let error = dnf.remove("tool", false, &mut NoProgress).unwrap_err();
 
         assert!(matches!(error, RelgetError::Usage(_)));
         assert!(!marker.exists());

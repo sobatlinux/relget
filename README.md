@@ -12,6 +12,8 @@ Working CLI MVP: `add`, `install`, `list`, `resolve`, `check`, `upgrade`, `remov
 
 `check` reads a bounded RPM header prefix, so it can recognize packages installed outside relget and compare the exact RPM EVR instead of the release tag.
 
+Downloads and `dnf5` transactions stream progress to stderr. `install`, `upgrade`, `remove`, and `cache` support `--json` for scripting, and `relget cache` manages downloaded files.
+
 Not implemented yet: GUI, AppImage, Flatpak, `.deb`, PackageKit, other release sources, background update checks.
 
 ## Requirements
@@ -44,6 +46,9 @@ relget add github:cli/cli
 # If you decline or the install fails, a newly added source is removed again.
 relget install github:cli/cli
 
+# JSON for scripting: stdout is one JSON document; prompts/progress go to stderr.
+relget install github:cli/cli --json --yes
+
 # Show the release and RPM asset that would be used. Nothing is downloaded.
 relget resolve cli/cli
 
@@ -60,9 +65,13 @@ relget remove cli/cli
 
 # Stop tracking without touching the installed package.
 relget untrack cli/cli
+
+# Inspect or reclaim downloaded RPMs. Installed packages are never touched.
+relget cache list
+relget cache clean
 ```
 
-`list`, `resolve`, and `check` support `--json`.
+`list`, `resolve`, `check`, `install`, `upgrade`, `remove`, and `cache` support `--json`.
 
 Selecting a different asset or allowing prereleases:
 
@@ -76,9 +85,9 @@ relget add github:owner/repo --asset 'x86_64\.rpm$' --prerelease
 2. Pick the newest stable release by publication date (or the newest release when prereleases are enabled).
 3. Pick the `.rpm` asset that matches the host architecture, rejecting source, debug, and foreign-distribution builds.
 4. Read the RPM header from a bounded prefix (`Range` request) to get the package name, EVR, and architecture. This detects packages installed outside relget and makes `check` compare the exact RPM version. The metadata is cached per asset.
-5. Download the full RPM only when installing, compare the SHA-256 with the digest GitHub publishes when present, and report `rpm --checksig`.
+5. Download the full RPM only when installing, compare the SHA-256 with the digest GitHub publishes when present, and report `rpm --checksig`. Download progress is streamed to stderr.
 6. Show the `dnf5` transaction preview and ask for confirmation.
-7. Run `dnf5 install` (or `dnf5 remove`). RPM owns the files, dependencies, and removal; relget records only the upstream/installed version mapping.
+7. Run `dnf5 install` (or `dnf5 remove`) while streaming its output. RPM owns the files, dependencies, and removal; relget records only the upstream/installed version mapping.
 
 ## Trust model
 
@@ -98,6 +107,8 @@ relget add github:owner/repo --asset 'x86_64\.rpm$' --prerelease
 - **RPM-OSTree/Atomic hosts are refused** before any download or change.
 - If the RPM header cannot be read (network, unusual header size, or an unsupported asset), `check` falls back to the release tag and warns that the comparison is approximate. An app with no known package name is reported as `unknown` rather than `not installed`.
 - Asset selection is heuristic; use `--asset` when a release has several plausible RPMs.
+- Downloads are not resumable, and the cache has no automatic retention policy; use `relget cache clean` to reclaim space.
+- Progress is rendered on stderr. In `--json` mode it is suppressed so stdout stays machine-readable.
 
 ## Development
 

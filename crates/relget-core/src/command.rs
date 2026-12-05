@@ -1,4 +1,6 @@
-use std::process::{Command, Output};
+use std::io::{BufRead, BufReader};
+use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc;
 
 use crate::error::{RelgetError, Result};
 
@@ -27,6 +29,101 @@ pub fn stdout(output: &Output) -> String {
 
 pub fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).trim().to_owned()
+}
+
+/// Captured output from a streamed command.
+#[derive(Debug)]
+pub struct StreamedOutput {
+    pub status: ExitStatus,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+enum StreamKind {
+    Stdout,
+    Stderr,
+}
+
+/// Run a command while forwarding each output line to `on_line`.
+///
+/// Both pipes are drained concurrently so a chatty child cannot deadlock.
+pub fn run_streaming(
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    on_line: &mut dyn FnMut(&str),
+) -> Result<StreamedOutput> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .envs(envs.iter().copied())
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = command
+        .spawn()
+        .map_err(|error| RelgetError::PackageManager(format!("cannot run {program}: {error}")))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| RelgetError::PackageManager("cannot capture child stdout".into()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| RelgetError::PackageManager("cannot capture child stderr".into()))?;
+
+    let (sender, receiver) = mpsc::channel();
+    let stdout_sender = sender.clone();
+
+    let stdout_handle = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if stdout_sender.send((StreamKind::Stdout, line)).is_err() {
+                break;
+            }
+        }
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { break };
+            if sender.send((StreamKind::Stderr, line)).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut stdout_text = String::new();
+    let mut stderr_text = String::new();
+
+    for (kind, line) in receiver {
+        on_line(&line);
+        match kind {
+            StreamKind::Stdout => {
+                stdout_text.push_str(&line);
+                stdout_text.push('\n');
+            }
+            StreamKind::Stderr => {
+                stderr_text.push_str(&line);
+                stderr_text.push('\n');
+            }
+        }
+    }
+
+    let status = child.wait().map_err(|error| {
+        RelgetError::PackageManager(format!("cannot wait for {program}: {error}"))
+    })?;
+    let _ = stdout_handle.join();
+    let _ = stderr_handle.join();
+
+    Ok(StreamedOutput {
+        status,
+        stdout: stdout_text.trim_end().to_owned(),
+        stderr: stderr_text.trim_end().to_owned(),
+    })
 }
 
 /// Run a command and require a successful exit, returning trimmed stdout.
@@ -108,5 +205,29 @@ mod tests {
     fn root_guard_rejects_uid_zero_only() {
         assert!(root_guard(0).is_err());
         assert!(root_guard(1000).is_ok());
+    }
+
+    #[test]
+    fn streaming_forwards_both_pipes_and_preserves_status() {
+        let temp = tempfile::tempdir().unwrap();
+        script(
+            temp.path(),
+            "fake",
+            "#!/bin/sh\necho out1\necho err1 >&2\necho out2\nexit 3\n",
+        );
+        let path = temp.path().to_str().unwrap();
+        let mut lines = Vec::new();
+
+        let output = run_streaming("fake", &[], &[("PATH", path)], &mut |line| {
+            lines.push(line.to_owned());
+        })
+        .unwrap();
+
+        assert_eq!(output.status.code(), Some(3));
+        assert!(output.stdout.contains("out1"));
+        assert!(output.stdout.contains("out2"));
+        assert_eq!(output.stderr, "err1");
+        assert!(lines.iter().any(|line| line == "out1"));
+        assert!(lines.iter().any(|line| line == "err1"));
     }
 }
