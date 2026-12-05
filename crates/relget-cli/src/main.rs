@@ -6,7 +6,6 @@ use serde::Serialize;
 use serde_json::json;
 
 use relget_core::asset::select_asset;
-use relget_core::command;
 use relget_core::dnf::{self, Dnf5, PlanAction};
 use relget_core::domain::{
     Asset, AssetMetadata, HostProfile, InstallRecord, SelectionPolicy, SourceConfig, TrackedApp,
@@ -111,7 +110,6 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let cli = Cli::parse();
 
-    command::ensure_not_root()?;
     let profile = host::detect_host()?;
     profile.ensure_supported()?;
     host::require_tools()?;

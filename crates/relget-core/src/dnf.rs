@@ -133,6 +133,13 @@ impl Dnf5 {
         }
     }
 
+    fn ensure_not_root_for_escalation(&self) -> Result<()> {
+        if self.escalate {
+            command::ensure_not_root()?;
+        }
+        Ok(())
+    }
+
     fn run(&self, args: &[&str], privileged: bool) -> Result<Output> {
         let (program, argv) = self.command_spec(args, privileged);
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
@@ -202,6 +209,8 @@ impl Dnf5 {
             ));
         }
 
+        self.ensure_not_root_for_escalation()?;
+
         let path = plan
             .rpm_path
             .to_str()
@@ -232,6 +241,7 @@ impl Dnf5 {
         }
 
         self.preview_remove(package)?;
+        self.ensure_not_root_for_escalation()?;
 
         let output = self.run(&["-y", "remove", package], true)?;
         if !output.status.success() {
