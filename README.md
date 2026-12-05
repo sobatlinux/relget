@@ -43,4 +43,4 @@ cargo test
 
 ## License
 
-TBD.
+MIT. See [LICENSE](LICENSE).
