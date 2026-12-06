@@ -7,7 +7,7 @@ Native libadwaita desktop frontend over the shared relget core for managing trac
 ## Requirements
 
 ### Requirement: Show tracked applications
-The system SHALL show every tracked application with its source, upstream version, installed version, and status, and SHALL show an empty state when none are tracked.
+The system SHALL show every tracked application in a selectable list with its source, upstream version, installed version, and status, and SHALL show an empty state when none are tracked. Selecting an application SHALL show its detail view.
 
 #### Scenario: Populated list
 - **WHEN** the user opens the application with tracked apps
@@ -20,6 +20,11 @@ The system SHALL show every tracked application with its source, upstream versio
 #### Scenario: Status values
 - **WHEN** an app is up to date, has an update, is not installed, or has unknown state
 - **THEN** the row shows the corresponding status
+
+#### Scenario: Select an application
+- **WHEN** the user selects an application in the list
+- **THEN** the detail view for that application is shown
+
 
 ### Requirement: Add a source
 The system SHALL provide a dialog accepting a GitHub source, an optional asset override, and a prerelease option. It SHALL report validation and duplicate errors inline and SHALL refresh the list after a successful add.
@@ -36,6 +41,11 @@ The system SHALL provide a dialog accepting a GitHub source, an optional asset o
 - **WHEN** the user submits a source that is already tracked
 - **THEN** the dialog reports that it is already tracked
 
+#### Scenario: Cancel add
+- **WHEN** the user cancels the add dialog
+- **THEN** no source is added and the list is unchanged
+
+
 ### Requirement: Check applications
 The system SHALL let the user check one application or all applications and update the displayed status without blocking the window.
 
@@ -51,8 +61,9 @@ The system SHALL let the user check one application or all applications and upda
 - **WHEN** a check fails for an app
 - **THEN** the app's error is shown without discarding other results
 
+
 ### Requirement: Prepare, confirm, and execute installs
-The system SHALL resolve and download the candidate, show the package, EVR, verification warnings, and transaction preview, require confirmation, and then execute the installation while reporting progress.
+The system SHALL resolve and download the candidate, show the package, EVR, verification warnings, and transaction preview, require confirmation, and then execute the installation while reporting progress. The plan SHALL remain visible for inspection until the user confirms or cancels.
 
 #### Scenario: Plan preview
 - **WHEN** the user starts an install or upgrade
@@ -70,6 +81,11 @@ The system SHALL resolve and download the candidate, show the package, EVR, veri
 - **WHEN** the package operation fails
 - **THEN** an error is shown and the app remains tracked
 
+#### Scenario: Already up to date
+- **WHEN** the resolved package is not newer than the installed version
+- **THEN** the system reports it is up to date and performs no installation
+
+
 ### Requirement: Remove with confirmation
 The system SHALL require confirmation before removing a package and SHALL forget the application only after a successful removal.
 
@@ -85,8 +101,9 @@ The system SHALL require confirmation before removing a package and SHALL forget
 - **WHEN** dnf5 fails to remove the package
 - **THEN** the app remains tracked and the error is shown
 
+
 ### Requirement: Show progress without freezing
-The system SHALL display download progress and streamed transaction output while operations run off the UI thread, and the window SHALL remain responsive.
+The system SHALL display download progress and streamed transaction output while operations run off the UI thread, and the window SHALL remain responsive. Transaction output SHALL be available in a collapsible log without hiding the current step or progress.
 
 #### Scenario: Download progress
 - **WHEN** an asset downloads
@@ -99,3 +116,135 @@ The system SHALL display download progress and streamed transaction output while
 #### Scenario: UI stays responsive
 - **WHEN** a long operation is running
 - **THEN** the window can still be redrawn and the operation can be observed
+
+#### Scenario: Log collapsed while working
+- **WHEN** the user collapses the log during an operation
+- **THEN** the current step and progress remain visible
+
+
+### Requirement: Adaptive master-detail layout
+The system SHALL use a two-pane master-detail layout when the window is wide enough and SHALL collapse to a single-page navigation layout when the window is narrow, keeping the selected application available.
+
+#### Scenario: Wide window
+- **WHEN** the window is at or above the layout breakpoint
+- **THEN** the application list and the selected application's detail appear side by side
+
+#### Scenario: Narrow window
+- **WHEN** the window is below the layout breakpoint
+- **THEN** the list and detail are shown as separate pages with back navigation
+
+#### Scenario: Resize with a selection
+- **WHEN** the user resizes the window across the breakpoint while an application is selected
+- **THEN** the selection is preserved
+
+
+### Requirement: Show application details
+The system SHALL show for the selected application its source, package name, upstream version, installed version, candidate EVR, last-checked time, and status, and SHALL label missing values as unknown or not installed.
+
+#### Scenario: Fully detected application
+- **WHEN** source, package, versions, and last-check time are known
+- **THEN** the detail view shows each value
+
+#### Scenario: Not installed
+- **WHEN** the candidate package is not installed
+- **THEN** the installed version is shown as not installed
+
+#### Scenario: Never checked
+- **WHEN** the application has never been checked
+- **THEN** the last-checked value is shown as unknown
+
+
+### Requirement: Act on an application from its detail view
+The system SHALL expose Install or Update as the primary action in the application detail view, and SHALL expose Check, Copy Source, and Remove in a Manage group on the detail view. Remove SHALL keep its confirmation.
+
+#### Scenario: Primary action reflects status
+- **WHEN** the application is not installed or has an update
+- **THEN** the primary action offers Install or Update respectively
+
+#### Scenario: Up-to-date application
+- **WHEN** the application is up to date
+- **THEN** the primary action is disabled or hidden
+
+#### Scenario: Check from detail
+- **WHEN** the user chooses Check for Updates from the Manage group
+- **THEN** only that application is checked and its detail refreshes
+
+#### Scenario: Copy source
+- **WHEN** the user chooses Copy Source from the Manage group
+- **THEN** the application's source identifier is copied to the clipboard
+
+#### Scenario: Remove from detail
+- **WHEN** the user chooses Remove Application from the Manage group
+- **THEN** the removal confirmation is shown before any package change
+
+
+### Requirement: Search applications
+The system SHALL provide a search control that filters the tracked application list by application identifier, source, or package name, and SHALL show a no-results state when nothing matches.
+
+#### Scenario: Matching results
+- **WHEN** the user enters text that matches one or more applications
+- **THEN** only matching applications remain in the list
+
+#### Scenario: No results
+- **WHEN** the entered text matches no application
+- **THEN** a no-results state is shown
+
+#### Scenario: Clear search
+- **WHEN** the user clears the search text
+- **THEN** the full application list is shown again
+
+
+### Requirement: Application menu and About
+The system SHALL provide a single application menu with Check All, Keyboard Shortcuts, About, and Quit, and SHALL show the application name, version, developer, and project links in About. The application menu SHALL be the only overflow menu in the main window.
+
+#### Scenario: Menu actions
+- **WHEN** the user opens the application menu
+- **THEN** Check All, Keyboard Shortcuts, About, and Quit are available
+
+#### Scenario: No second main menu
+- **WHEN** an application is selected
+- **THEN** the detail view uses action rows for its secondary actions and does not add another overflow menu
+
+#### Scenario: About contents
+- **WHEN** the user opens About
+- **THEN** the application name, version, and project links are shown
+
+
+### Requirement: Keyboard shortcuts
+The system SHALL provide keyboard shortcuts for adding a source, focusing search, checking all applications, and quitting, and SHALL list them in a shortcuts dialog.
+
+#### Scenario: Add shortcut
+- **WHEN** the user presses the add shortcut
+- **THEN** the add-source dialog opens
+
+#### Scenario: Search shortcut
+- **WHEN** the user presses the search shortcut
+- **THEN** the search control is focused and shown
+
+#### Scenario: Check all shortcut
+- **WHEN** the user presses the check-all shortcut
+- **THEN** all applications are checked
+
+#### Scenario: Shortcuts dialog
+- **WHEN** the user chooses Keyboard Shortcuts
+- **THEN** the dialog lists the available shortcuts
+
+
+### Requirement: Persistent warnings
+The system SHALL show check warnings in a dismissible banner while keeping the affected application visible, SHALL show verification warnings in the install plan, and SHALL use transient notifications for one-off results.
+
+#### Scenario: Check warning
+- **WHEN** a check completes with a warning such as approximate version comparison
+- **THEN** the warning appears in a dismissible banner and the row remains visible
+
+#### Scenario: Verification warning
+- **WHEN** the install plan has a checksum or signature warning
+- **THEN** the warning is shown in the plan before the user confirms
+
+#### Scenario: Dismiss warning
+- **WHEN** the user dismisses the banner
+- **THEN** the warning is hidden without changing application state
+
+#### Scenario: Transient result
+- **WHEN** an operation completes with a one-off result
+- **THEN** the result is shown as a transient notification
