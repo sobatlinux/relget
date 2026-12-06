@@ -43,6 +43,7 @@
 - [x] 6.2 Restore a standard `GtkMenuButton` + `Gio.Menu` application menu and verify Check All, Keyboard Shortcuts, About, and Quit still activate.
 - [x] 6.3 Remove the detail overflow menu and add the Manage group of activatable action rows; verify the E2E checks and removes through those rows.
 - [ ] 6.4 Update the README, spec, and design for the single-menu and Manage-group behavior, run all gates and the E2E, then push and verify CI.
+- [x] 6.5 Move the search toggle to the right side of the sidebar header, next to the app menu, and verify the header layout and search shortcut.
 
 ## Workflow follow-up
 

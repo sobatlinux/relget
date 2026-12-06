@@ -70,9 +70,12 @@ pub fn build_ui(app: &adw::Application) {
     set_accessible_name(&menu_button, "Main menu");
 
     sidebar_header.pack_start(&add_button);
-    sidebar_header.pack_start(&search_button);
     sidebar_header.pack_start(&spinner);
-    sidebar_header.pack_end(&menu_button);
+
+    let header_end = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    header_end.append(&search_button);
+    header_end.append(&menu_button);
+    sidebar_header.pack_end(&header_end);
 
     let banner = adw::Banner::new("");
     banner.set_revealed(false);
