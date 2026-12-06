@@ -133,6 +133,26 @@ cargo test
 
 CI runs formatting and clippy, plus the test suite on a Fedora container with `dnf5` and `rpm`.
 
+### Headless GUI test
+
+The excluded `crates/relget-gui-tests` crate drives the real GUI with
+[WayDriver](https://waydriver.io) in a headless Mutter session. It uses a mock
+GitHub server and a fake `dnf5`, so it never changes host packages.
+
+```sh
+cargo build -p relget-gui
+cargo run --manifest-path crates/relget-gui-tests/Cargo.toml
+```
+
+It needs Mutter, PipeWire, WirePlumber, AT-SPI, D-Bus, and the GStreamer
+PipeWire plugin. On Fedora:
+
+```sh
+sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
+  gstreamer1-plugins-base gstreamer1-plugins-good pipewire-gstreamer \
+  mutter pipewire wireplumber at-spi2-core dbus
+```
+
 Behavior contracts live in `openspec/specs/`; active and archived change plans live in `openspec/changes/`.
 
 ## License

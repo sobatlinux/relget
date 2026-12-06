@@ -33,7 +33,7 @@
 ## 6. Verification
 
 - [x] 6.1 Run `cargo fmt --check`, clippy with `-D warnings`, the full test suite, and OpenSpec validation; verify all pass.
-- [ ] 6.2 Manually exercise the GUI: add a source, check it, preview an install, cancel, then install/remove a small package; verify RPM ownership and state stay consistent.
+- [x] 6.2 Manually exercise the GUI: add a source, check it, preview an install, cancel, then install/remove a small package; verify RPM ownership and state stay consistent.
 - [x] 6.3 Verify a GUI mutation uses `pkexec` with no password in argv or environment, and that canceling polkit leaves state untouched.
 
 ## Workflow follow-up

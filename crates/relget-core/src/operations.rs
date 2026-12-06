@@ -65,7 +65,6 @@ pub struct Operations {
     profile: HostProfile,
     client: GitHubClient,
     dnf: Dnf5,
-    _lock: StateLock,
 }
 
 impl Operations {
@@ -76,7 +75,6 @@ impl Operations {
         host::require_tools()?;
         paths.ensure()?;
 
-        let lock = StateLock::acquire(paths.lock_path())?;
         let state = State::open(paths.db_path())?;
         let client = GitHubClient::from_env()?;
         let dnf = Dnf5::system(escalation);
@@ -87,12 +85,16 @@ impl Operations {
             profile,
             client,
             dnf,
-            _lock: lock,
         })
+    }
+
+    fn lock(&self) -> Result<StateLock> {
+        StateLock::acquire(self.paths.lock_path())
     }
 
     pub fn add_source(&mut self, input: &str, policy: SelectionPolicy) -> Result<TrackedApp> {
         let source = parse_repo_ref(input)?;
+        let _lock = self.lock()?;
 
         if let Some(existing) = self.state.find_app_by_source(&source)? {
             return Err(RelgetError::Usage(format!(
@@ -136,16 +138,19 @@ impl Operations {
             let asset = select_asset(release, &self.profile, &app.policy)?;
             let now = now_rfc3339();
 
-            if fetched.not_modified {
-                self.state.touch_checked(&app.id, &now)?;
-            } else {
-                self.state.save_releases(
-                    &app.id,
-                    &fetched.releases,
-                    fetched.etag.as_deref(),
-                    &now,
-                    Some(release.version()),
-                )?;
+            {
+                let _lock = self.lock()?;
+                if fetched.not_modified {
+                    self.state.touch_checked(&app.id, &now)?;
+                } else {
+                    self.state.save_releases(
+                        &app.id,
+                        &fetched.releases,
+                        fetched.etag.as_deref(),
+                        &now,
+                        Some(release.version()),
+                    )?;
+                }
             }
 
             let (metadata, warning) = match self.read_asset_metadata(&app, asset) {
@@ -189,12 +194,15 @@ impl Operations {
                 UpdateStatus::NotInstalled
             };
 
-            self.state.update_detection(
-                &app.id,
-                package_name.as_deref(),
-                installed_evr.as_deref(),
-                candidate_evr.as_deref(),
-            )?;
+            {
+                let _lock = self.lock()?;
+                self.state.update_detection(
+                    &app.id,
+                    package_name.as_deref(),
+                    installed_evr.as_deref(),
+                    candidate_evr.as_deref(),
+                )?;
+            }
 
             results.push(CheckReport {
                 id: app.id.clone(),
@@ -234,16 +242,19 @@ impl Operations {
         let asset = select_asset(release, &self.profile, &app.policy)?;
         let now = now_rfc3339();
 
-        if fetched.not_modified {
-            self.state.touch_checked(&app.id, &now)?;
-        } else {
-            self.state.save_releases(
-                &app.id,
-                &fetched.releases,
-                fetched.etag.as_deref(),
-                &now,
-                Some(release.version()),
-            )?;
+        {
+            let _lock = self.lock()?;
+            if fetched.not_modified {
+                self.state.touch_checked(&app.id, &now)?;
+            } else {
+                self.state.save_releases(
+                    &app.id,
+                    &fetched.releases,
+                    fetched.etag.as_deref(),
+                    &now,
+                    Some(release.version()),
+                )?;
+            }
         }
 
         let destination = self.paths.rpm_cache_dir().join(safe_file_name(&asset.name));
@@ -267,12 +278,15 @@ impl Operations {
 
         let installed = rpm::query_installed(&plan.package.name)?;
         let installed_evr = installed.as_ref().map(|package| package.evr.to_string());
-        self.state.update_detection(
-            &app.id,
-            Some(&plan.package.name),
-            installed_evr.as_deref(),
-            Some(&plan.package.evr.to_string()),
-        )?;
+        {
+            let _lock = self.lock()?;
+            self.state.update_detection(
+                &app.id,
+                Some(&plan.package.name),
+                installed_evr.as_deref(),
+                Some(&plan.package.evr.to_string()),
+            )?;
+        }
 
         Ok(PreparedInstall {
             app,
@@ -290,6 +304,7 @@ impl Operations {
     ) -> Result<InstallOutcome> {
         let outcome = self.dnf.execute(&prepared.plan, true, progress)?;
 
+        let _lock = self.lock()?;
         self.state.record_install(&InstallRecord {
             app_id: prepared.app.id.clone(),
             package_name: outcome.package.name.clone(),
@@ -313,12 +328,16 @@ impl Operations {
         };
 
         let outcome = self.dnf.remove(&package, true, progress)?;
-        self.state.delete_app(&app.id)?;
+        {
+            let _lock = self.lock()?;
+            self.state.delete_app(&app.id)?;
+        }
         Ok(outcome)
     }
 
     pub fn untrack(&mut self, needle: &str) -> Result<TrackedApp> {
         let app = self.find_app(needle)?;
+        let _lock = self.lock()?;
         self.state.delete_app(&app.id)?;
         Ok(app)
     }
@@ -398,7 +417,10 @@ impl Operations {
             asset_digest: asset.digest.clone(),
             fetched_at: now_rfc3339(),
         };
-        self.state.save_asset_metadata(&app.id, asset, &metadata)?;
+        {
+            let _lock = self.lock()?;
+            self.state.save_asset_metadata(&app.id, asset, &metadata)?;
+        }
 
         Ok(metadata)
     }

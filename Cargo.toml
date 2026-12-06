@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/relget-core", "crates/relget-cli", "crates/relget-gui"]
+exclude = ["crates/relget-gui-tests"]
 
 [workspace.package]
 version = "0.1.0"

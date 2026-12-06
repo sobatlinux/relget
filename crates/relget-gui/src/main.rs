@@ -25,9 +25,18 @@ enum ProgressEvent {
 #[derive(Debug)]
 enum UiEvent {
     List(Vec<AppSnapshot>),
+    Checked {
+        list: Vec<AppSnapshot>,
+        warnings: Vec<String>,
+    },
+    Toast(String),
     Prepared(Box<PreparedInstall>),
-    Installed { evr: String },
-    Removed { package: String },
+    Installed {
+        evr: String,
+    },
+    Removed {
+        package: String,
+    },
     Progress(ProgressEvent),
     Error(String),
 }
@@ -65,7 +74,17 @@ struct Ui {
     activity: Rc<RefCell<Option<Rc<Activity>>>>,
 }
 
+fn set_accessible_name<W>(widget: &W, name: &str)
+where
+    W: IsA<gtk::Widget> + IsA<gtk::Accessible>,
+{
+    widget.update_property(&[gtk::accessible::Property::Label(name)]);
+}
+
 fn main() -> glib::ExitCode {
+    glib::set_application_name("relget");
+    glib::set_prgname(Some("relget"));
+
     let app = adw::Application::builder()
         .application_id("org.sobatlinux.Relget")
         .build();
@@ -98,8 +117,10 @@ fn build_ui(app: &adw::Application) {
     let header = adw::HeaderBar::new();
     let add_button = gtk::Button::from_icon_name("list-add-symbolic");
     add_button.set_tooltip_text(Some("Add application"));
+    set_accessible_name(&add_button, "Add repository");
     let check_button = gtk::Button::from_icon_name("view-refresh-symbolic");
     check_button.set_tooltip_text(Some("Check all applications"));
+    set_accessible_name(&check_button, "Check all applications");
     header.pack_start(&add_button);
     header.pack_end(&check_button);
 
@@ -111,11 +132,12 @@ fn build_ui(app: &adw::Application) {
         .vexpand(true)
         .build();
 
-    let empty_button = gtk::Button::with_label("Add application");
+    let empty_button = gtk::Button::with_label("Add your first application");
     empty_button.add_css_class("pill");
     empty_button.add_css_class("suggested-action");
+    set_accessible_name(&empty_button, "Add your first application");
     let empty = adw::StatusPage::builder()
-        .icon_name("system-software-install-symbolic")
+        .icon_name("application-x-executable-symbolic")
         .title("No applications tracked")
         .description("Add a GitHub repository to start tracking releases.")
         .child(&empty_button)
@@ -176,12 +198,20 @@ fn build_ui(app: &adw::Application) {
 fn handle_event(ui: &Rc<Ui>, event: UiEvent) {
     match event {
         UiEvent::List(snapshots) => render_list(ui, snapshots),
+        UiEvent::Checked { list, warnings } => {
+            render_list(ui, list);
+            for warning in warnings {
+                eprintln!("warning: {warning}");
+                ui.toast.add_toast(adw::Toast::new(&warning));
+            }
+        }
+        UiEvent::Toast(message) => {
+            ui.toast.add_toast(adw::Toast::new(&message));
+        }
         UiEvent::Prepared(prepared) => {
             let prepared = *prepared;
             if prepared.plan.action == PlanAction::UpToDate {
-                if let Some(activity) = ui.activity.borrow_mut().take() {
-                    activity.close();
-                }
+                close_activity(ui);
                 ui.toast.add_toast(adw::Toast::new(&format!(
                     "{} is already up to date",
                     prepared.app.id
@@ -204,27 +234,29 @@ fn handle_event(ui: &Rc<Ui>, event: UiEvent) {
             }
         }
         UiEvent::Installed { evr } => {
-            if let Some(activity) = ui.activity.borrow_mut().take() {
-                activity.close();
-            }
+            close_activity(ui);
             ui.toast
                 .add_toast(adw::Toast::new(&format!("Installed {evr}")));
             spawn_list(ui.paths.clone(), ui.sender.clone());
         }
         UiEvent::Removed { package } => {
-            if let Some(activity) = ui.activity.borrow_mut().take() {
-                activity.close();
-            }
+            close_activity(ui);
             ui.toast
                 .add_toast(adw::Toast::new(&format!("Removed {package}")));
             spawn_list(ui.paths.clone(), ui.sender.clone());
         }
         UiEvent::Error(message) => {
-            if let Some(activity) = ui.activity.borrow_mut().take() {
-                activity.close();
-            }
+            eprintln!("error: {message}");
+            close_activity(ui);
             show_error(&ui.window, "Operation failed", &message);
         }
+    }
+}
+
+fn close_activity(ui: &Ui) {
+    let activity = ui.activity.borrow_mut().take();
+    if let Some(activity) = activity {
+        activity.close();
     }
 }
 
@@ -263,6 +295,7 @@ fn render_list(ui: &Rc<Ui>, snapshots: Vec<AppSnapshot>) {
 
         let check = gtk::Button::from_icon_name("view-refresh-symbolic");
         check.set_tooltip_text(Some("Check this application"));
+        set_accessible_name(&check, &format!("Check {}", snapshot.app.id));
         let install_label = match snapshot.status {
             UpdateStatus::UpdateAvailable => "Update",
             UpdateStatus::UpToDate => "Up to date",
@@ -270,9 +303,11 @@ fn render_list(ui: &Rc<Ui>, snapshots: Vec<AppSnapshot>) {
         };
         let install = gtk::Button::with_label(install_label);
         install.set_sensitive(!matches!(snapshot.status, UpdateStatus::UpToDate));
+        set_accessible_name(&install, &format!("Install {}", snapshot.app.id));
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
         remove.set_tooltip_text(Some("Remove package"));
         remove.set_sensitive(snapshot.app.package_name.is_some());
+        set_accessible_name(&remove, &format!("Remove {}", snapshot.app.id));
 
         let app_id = snapshot.app.id.clone();
 
@@ -281,6 +316,7 @@ fn render_list(ui: &Rc<Ui>, snapshots: Vec<AppSnapshot>) {
             let sender = ui.sender.clone();
             let check_id = app_id.clone();
             check.connect_clicked(move |_| {
+                let _ = sender.try_send(UiEvent::Toast(format!("Checking {check_id}…")));
                 spawn_check(paths.clone(), sender.clone(), Some(check_id.clone()));
             });
         }
@@ -373,9 +409,12 @@ fn show_add_dialog(ui: &Rc<Ui>) {
 
     let source = gtk::Entry::new();
     source.set_placeholder_text(Some("github:owner/repo"));
+    set_accessible_name(&source, "GitHub repository");
     let asset = gtk::Entry::new();
     asset.set_placeholder_text(Some("optional asset regex"));
+    set_accessible_name(&asset, "Asset override");
     let prerelease = gtk::CheckButton::with_label("Allow prereleases");
+    set_accessible_name(&prerelease, "Allow prereleases");
     let error_label = gtk::Label::new(None);
     error_label.add_css_class("error");
     error_label.set_wrap(true);
@@ -396,8 +435,10 @@ fn show_add_dialog(ui: &Rc<Ui>) {
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     buttons.set_halign(gtk::Align::End);
     let cancel = gtk::Button::with_label("Cancel");
+    set_accessible_name(&cancel, "Cancel");
     let add = gtk::Button::with_label("Add");
     add.add_css_class("suggested-action");
+    set_accessible_name(&add, "Add");
     buttons.append(&cancel);
     buttons.append(&add);
     content.append(&buttons);
@@ -519,14 +560,19 @@ fn spawn_list(paths: Paths, sender: Sender<UiEvent>) {
 
 fn spawn_check(paths: Paths, sender: Sender<UiEvent>, app_id: Option<String>) {
     std::thread::spawn(move || {
-        let result = (|| -> Result<Vec<AppSnapshot>> {
+        let result = (|| -> Result<(Vec<AppSnapshot>, Vec<String>)> {
             let mut operations = Operations::open(paths, Escalation::Pkexec)?;
-            operations.check(app_id.as_deref())?;
-            operations.list()
+            let reports = operations.check(app_id.as_deref())?;
+            let warnings = reports
+                .into_iter()
+                .filter_map(|report| report.warning)
+                .collect();
+            let list = operations.list()?;
+            Ok((list, warnings))
         })();
 
         let _ = match result {
-            Ok(list) => sender.send_blocking(UiEvent::List(list)),
+            Ok((list, warnings)) => sender.send_blocking(UiEvent::Checked { list, warnings }),
             Err(error) => sender.send_blocking(UiEvent::Error(error.to_string())),
         };
     });
@@ -637,9 +683,11 @@ impl Activity {
             .build();
 
         let cancel = gtk::Button::with_label("Cancel");
+        set_accessible_name(&cancel, "Cancel");
         let install = gtk::Button::with_label("Install");
         install.add_css_class("suggested-action");
         install.set_visible(false);
+        set_accessible_name(&install, "Install");
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         buttons.set_halign(gtk::Align::End);
         buttons.append(&cancel);
@@ -685,6 +733,8 @@ impl Activity {
                 glib::Propagation::Proceed
             });
         }
+
+        window.present();
 
         Rc::new(Self {
             window,
