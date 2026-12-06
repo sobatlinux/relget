@@ -82,10 +82,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
 
-    session
+    if let Err(error) = session
         .locate("//Label[@name='No applications tracked']")
+        .with_timeout(Duration::from_secs(20))
         .wait_for_present()
-        .await?;
+        .await
+    {
+        eprintln!("empty state wait failed: {error}");
+        let tree = session.dump_tree().await?;
+        std::fs::write("/tmp/opencode/relget-empty-fail-tree.txt", &tree)?;
+        let png = session.take_screenshot().await?;
+        std::fs::write("/tmp/opencode/relget-empty-fail.png", png)?;
+        return Err(error.into());
+    }
     println!("empty state visible");
 
     // Track Only path: search, menus, duplicate/invalid errors, and Stop Tracking.
@@ -231,10 +240,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     session.type_text("github:owner/repo").await?;
     let add_png = session.take_screenshot().await?;
     std::fs::write("/tmp/opencode/relget-add-dialog.png", add_png)?;
-    session
-        .locate("//Dialog//Button[@name='Install']")
-        .pointer_click(PointerButton::Left)
-        .await?;
+    session.press_keysym(0xff0d).await?;
     session
         .locate("//Dialog")
         .with_timeout(Duration::from_secs(10))
