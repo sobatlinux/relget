@@ -35,7 +35,7 @@
 
 - [x] 5.1 Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all`, the excluded WayDriver E2E, and `openspec validate "refine-gui-hig" --strict`; verify all pass.
 - [x] 5.2 Manually exercise the refined GUI against a real tracked application (add/select/check/plan/install/remove or a small test package) and verify RPM ownership and state stay consistent.
-- [ ] 5.3 Push the branch and verify both CI jobs (Fedora test and Ubuntu fmt/clippy) are green.
+- [x] 5.3 Push the branch and verify both CI jobs (Fedora test and Ubuntu fmt/clippy) are green.
 
 ## Workflow follow-up
 
