@@ -52,11 +52,12 @@ metainfo). Flatpak is not supported.
 The window is an adaptive master-detail layout: the application list and
 search live in the sidebar, and the selected application opens a detail page
 with its status, source, package, upstream/installed/candidate versions, and
-last check. Install or Update is the primary action; Check, Copy Source, and
-Remove are in the detail overflow menu. On narrow windows the detail page is
-pushed over the list with back navigation. Check warnings appear in a
-dismissible banner, and progress for downloads and `dnf5` runs is shown in a
-single install dialog with expandable transaction preview and log sections.
+last check. Install or Update is the primary action; Check for Updates, Copy
+Source, and Remove Application are in a Manage group on the detail page. On
+narrow windows the detail page is pushed over the list with back navigation.
+Check warnings appear in a dismissible banner, and progress for downloads and
+`dnf5` runs is shown in a single install dialog with expandable transaction
+preview and log sections.
 
 The primary menu has Check All, Keyboard Shortcuts, About, and Quit. Keyboard
 shortcuts:

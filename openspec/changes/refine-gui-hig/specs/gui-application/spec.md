@@ -115,7 +115,7 @@ The system SHALL show for the selected application its source, package name, ups
 - **THEN** the last-checked value is shown as unknown
 
 ### Requirement: Act on an application from its detail view
-The system SHALL expose Install or Update as the primary action in the application detail view, and SHALL expose Check, Copy Source, and Remove in an overflow menu. Remove SHALL keep its confirmation.
+The system SHALL expose Install or Update as the primary action in the application detail view, and SHALL expose Check, Copy Source, and Remove in a Manage group on the detail view. Remove SHALL keep its confirmation.
 
 #### Scenario: Primary action reflects status
 - **WHEN** the application is not installed or has an update
@@ -126,15 +126,15 @@ The system SHALL expose Install or Update as the primary action in the applicati
 - **THEN** the primary action is disabled or hidden
 
 #### Scenario: Check from detail
-- **WHEN** the user chooses Check from the detail menu
+- **WHEN** the user chooses Check for Updates from the Manage group
 - **THEN** only that application is checked and its detail refreshes
 
 #### Scenario: Copy source
-- **WHEN** the user chooses Copy Source
+- **WHEN** the user chooses Copy Source from the Manage group
 - **THEN** the application's source identifier is copied to the clipboard
 
 #### Scenario: Remove from detail
-- **WHEN** the user chooses Remove from the detail menu
+- **WHEN** the user chooses Remove Application from the Manage group
 - **THEN** the removal confirmation is shown before any package change
 
 ### Requirement: Search applications
@@ -153,11 +153,15 @@ The system SHALL provide a search control that filters the tracked application l
 - **THEN** the full application list is shown again
 
 ### Requirement: Application menu and About
-The system SHALL provide an application menu with Check All, Keyboard Shortcuts, About, and Quit, and SHALL show the application name, version, developer, and project links in About.
+The system SHALL provide a single application menu with Check All, Keyboard Shortcuts, About, and Quit, and SHALL show the application name, version, developer, and project links in About. The application menu SHALL be the only overflow menu in the main window.
 
 #### Scenario: Menu actions
 - **WHEN** the user opens the application menu
 - **THEN** Check All, Keyboard Shortcuts, About, and Quit are available
+
+#### Scenario: No second main menu
+- **WHEN** an application is selected
+- **THEN** the detail view uses action rows for its secondary actions and does not add another overflow menu
 
 #### Scenario: About contents
 - **WHEN** the user opens About

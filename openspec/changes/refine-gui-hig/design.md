@@ -51,7 +51,7 @@ Use `AdwNavigationSplitView`:
   - `AdwHeaderBar`: title "Applications", Add button, search toggle, primary menu.
   - `AdwBanner` for persistent warnings.
   - `GtkSearchBar` + `GtkSearchEntry`.
-  - A `GtkStack` switching between the selectable `GtkListBox` (`boxed-list`, single selection) and a no-results `AdwStatusPage`.
+  - A `GtkStack` switching between the selectable `GtkListBox` (`navigation-sidebar`, single selection) and a no-results `AdwStatusPage`.
 - Content: `AdwNavigationPage` (tag `detail`) containing the selected application's `AdwToolbarView`, or an `AdwStatusPage` prompting the user to select an application.
 - `AdwBreakpointCondition::parse("max-width: 640sp")` added to the window with setters for `split_view.collapsed = true` and `split_view.show_content = false`. A 640sp threshold keeps both panes usable; the previous 400sp example would leave too little room for the detail content.
 - Selecting a row renders the detail page; when collapsed, set `show_content = true`. The split view supplies back navigation on the content page. Returning to the list sets `show_content = false`.
@@ -65,14 +65,14 @@ Sidebar rows are `AdwActionRow`s with `activatable = true`, title = source slug 
 
 The detail page owns actions:
 
-- Header: title = app id, subtitle = status; primary Install/Update button (suggested action) packed at the end; a `GtkMenuButton` overflow menu.
-- Content: `AdwPreferencesPage` with one "Overview" group. Rows for Status, Source, Package, Upstream Version, Installed Version, Candidate Version, and Last Checked. Missing values render as "unknown" or "not installed".
-- Overflow menu (`Gio.Menu` + `gio::SimpleActionGroup` on the window): Check, Copy Source, Remove. Install/Update remains the visible primary action because it is the main workflow; everything else is secondary.
+- Header: title = app id, subtitle = status; primary Install/Update button (suggested action) packed at the end. There is no detail overflow menu, so the window has only one application menu.
+- Content: `AdwPreferencesPage` with an "Overview" group and a "Manage" group. Overview shows status, source, package, upstream, installed, candidate EVR, and last checked; missing values render as "unknown" or "not installed". Manage contains activatable rows for Check for Updates, Copy Source, and Remove Application; Remove uses the error style and keeps the existing confirmation.
+- Install/Update remains the visible primary action because it is the main workflow; everything else is secondary and lives on the page.
 - The primary action is insensitive and labelled "Up to date" when the app is current. It stays enabled for `Unknown` so the prepare step can resolve metadata.
 - Copy Source uses `gdk::Clipboard::set_text` on the window's display.
 - Actions that are unavailable (no package recorded for Remove) are disabled. The existing `AdwAlertDialog` removal confirmation is reused.
 
-Alternatives: keep inline buttons (clutter, three competing actions); put Install in the overflow menu (hides the primary workflow).
+Alternatives: keep inline buttons (clutter, three competing actions); a detail overflow menu (creates a second main menu, which is unusual in GNOME); put Install in the Manage group (hides the primary workflow).
 
 ### Add dialog as an adaptive form
 
@@ -147,16 +147,16 @@ Alternatives: one banner per warning (visual noise); toasts for warnings (disapp
 
 ### Accessibility and E2E updates
 
-Accessible names are retained and extended: row name = source slug with the app id as the accessible description, add = "Add repository", search = "Search applications", primary menu = "Main menu", detail primary = visible "Install"/"Update", overflow = "Application actions", plan Install = visible "Install", plan Cancel = "Cancel".
+Accessible names are retained and extended: row name = source slug with the app id as the accessible description, add = "Add repository", search = "Search applications", primary menu = "Main menu", detail primary = visible "Install"/"Update", Manage rows = their visible titles, plan Install = visible "Install", plan Cancel = "Cancel".
 
 Because `AdwDialog` is drawn inside the parent window rather than as a separate toplevel, the WayDriver test must stop using `//Window[not(@name='relget')]` and instead target the dialog/buttons inside the main window. The test flow becomes:
 
 1. Empty state.
 2. Add via the header button.
 3. Select the app row by accessible name.
-4. Check from the detail overflow menu.
+4. Check from the detail Manage group.
 5. Install from the detail primary action, wait for the plan, confirm.
-6. Remove from the overflow menu, confirm, and verify the empty state.
+6. Remove from the detail Manage group, confirm, and verify the empty state.
 
 Selectors are adjusted after dumping the AT-SPI tree; the test keeps its screenshot/video output.
 

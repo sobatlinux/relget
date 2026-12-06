@@ -63,16 +63,10 @@ pub fn build_ui(app: &adw::Application) {
     spinner.set_visible(false);
     spinner.set_valign(gtk::Align::Center);
 
-    let (main_menu, main_menu_buttons) = popover_menu(&[
-        ("Check All", "Check all applications"),
-        ("Keyboard Shortcuts", "Keyboard shortcuts"),
-        ("About relget", "About relget"),
-        ("Quit", "Quit relget"),
-    ]);
     let menu_button = gtk::MenuButton::new();
     menu_button.set_icon_name("open-menu-symbolic");
     menu_button.set_tooltip_text(Some("Main menu"));
-    menu_button.set_popover(Some(&main_menu));
+    menu_button.set_menu_model(Some(&menu::build_menu()));
     set_accessible_name(&menu_button, "Main menu");
 
     sidebar_header.pack_start(&add_button);
@@ -95,17 +89,17 @@ pub fn build_ui(app: &adw::Application) {
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::Single);
     list.set_activate_on_single_click(true);
-    list.add_css_class("boxed-list");
+    list.add_css_class("navigation-sidebar");
+    list.set_margin_start(6);
+    list.set_margin_end(6);
 
     let list_scrolled = gtk::ScrolledWindow::builder()
         .child(&list)
         .vexpand(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
-    list_scrolled.set_margin_top(12);
-    list_scrolled.set_margin_bottom(12);
-    list_scrolled.set_margin_start(12);
-    list_scrolled.set_margin_end(12);
+    list_scrolled.set_margin_top(6);
+    list_scrolled.set_margin_bottom(6);
 
     let empty_button = gtk::Button::with_label("Add your first application");
     empty_button.add_css_class("pill");
@@ -146,21 +140,9 @@ pub fn build_ui(app: &adw::Application) {
     detail_install.add_css_class("suggested-action");
     detail_install.set_sensitive(false);
 
-    let detail_menu = gtk::MenuButton::new();
-    detail_menu.set_icon_name("view-more-symbolic");
-    detail_menu.set_tooltip_text(Some("Application actions"));
-    let (detail_popover, detail_menu_buttons) = popover_menu(&[
-        ("Check", "Check application"),
-        ("Copy Source", "Copy source"),
-        ("Remove…", "Remove application"),
-    ]);
-    detail_menu.set_popover(Some(&detail_popover));
-    set_accessible_name(&detail_menu, "Application actions");
-
     let detail_header = adw::HeaderBar::new();
     detail_header.set_title_widget(Some(&detail_title));
     detail_header.pack_end(&detail_install);
-    detail_header.pack_end(&detail_menu);
 
     let detail_rows = DetailRows::new();
     let overview = adw::PreferencesGroup::new();
@@ -173,8 +155,20 @@ pub fn build_ui(app: &adw::Application) {
     overview.add(&detail_rows.candidate);
     overview.add(&detail_rows.last_checked);
 
+    let detail_check = action_row("Check for Updates", "view-refresh-symbolic");
+    let detail_copy = action_row("Copy Source", "edit-copy-symbolic");
+    let detail_remove = action_row("Remove Application", "user-trash-symbolic");
+    detail_remove.add_css_class("error");
+
+    let manage = adw::PreferencesGroup::new();
+    manage.set_title("Manage");
+    manage.add(&detail_check);
+    manage.add(&detail_copy);
+    manage.add(&detail_remove);
+
     let detail_prefs = adw::PreferencesPage::new();
     detail_prefs.add(&overview);
+    detail_prefs.add(&manage);
 
     let placeholder = adw::StatusPage::builder()
         .icon_name("application-x-executable-symbolic")
@@ -235,10 +229,9 @@ pub fn build_ui(app: &adw::Application) {
         warnings: RefCell::new(Vec::new()),
         check_running: Cell::new(false),
         actions,
-        menu_check_all: main_menu_buttons[0].clone(),
-        detail_check: detail_menu_buttons[0].clone(),
-        detail_copy: detail_menu_buttons[1].clone(),
-        detail_remove: detail_menu_buttons[2].clone(),
+        detail_check,
+        detail_copy,
+        detail_remove,
     });
 
     {
@@ -335,15 +328,7 @@ pub fn build_ui(app: &adw::Application) {
 
     {
         let weak = Rc::downgrade(&ui);
-        ui.menu_check_all.connect_clicked(move |_| {
-            if let Some(ui) = weak.upgrade() {
-                ui.check_all();
-            }
-        });
-    }
-    {
-        let weak = Rc::downgrade(&ui);
-        ui.detail_check.connect_clicked(move |_| {
+        ui.detail_check.connect_activated(move |_| {
             if let Some(ui) = weak.upgrade() {
                 ui.check_selected();
             }
@@ -351,7 +336,7 @@ pub fn build_ui(app: &adw::Application) {
     }
     {
         let weak = Rc::downgrade(&ui);
-        ui.detail_copy.connect_clicked(move |_| {
+        ui.detail_copy.connect_activated(move |_| {
             if let Some(ui) = weak.upgrade() {
                 ui.copy_selected_source();
             }
@@ -359,31 +344,11 @@ pub fn build_ui(app: &adw::Application) {
     }
     {
         let weak = Rc::downgrade(&ui);
-        ui.detail_remove.connect_clicked(move |_| {
+        ui.detail_remove.connect_activated(move |_| {
             if let Some(ui) = weak.upgrade() {
                 ui.confirm_remove_selected();
             }
         });
-    }
-    {
-        let weak = Rc::downgrade(&ui);
-        main_menu_buttons[1].connect_clicked(move |_| {
-            if let Some(ui) = weak.upgrade() {
-                menu::show_shortcuts(&ui.window);
-            }
-        });
-    }
-    {
-        let weak = Rc::downgrade(&ui);
-        main_menu_buttons[2].connect_clicked(move |_| {
-            if let Some(ui) = weak.upgrade() {
-                menu::show_about(&ui.window);
-            }
-        });
-    }
-    {
-        let app = app.clone();
-        main_menu_buttons[3].connect_clicked(move |_| app.quit());
     }
 
     let ui_events = Rc::clone(&ui);
@@ -507,10 +472,9 @@ pub struct App {
     warnings: RefCell<Vec<String>>,
     check_running: Cell<bool>,
     actions: Actions,
-    menu_check_all: gtk::Button,
-    detail_check: gtk::Button,
-    detail_copy: gtk::Button,
-    detail_remove: gtk::Button,
+    detail_check: adw::ActionRow,
+    detail_copy: adw::ActionRow,
+    detail_remove: adw::ActionRow,
 }
 
 impl App {
@@ -1034,8 +998,6 @@ impl App {
         self.actions
             .remove_selected
             .set_enabled(has_selection && can_remove && !busy);
-        self.menu_check_all
-            .set_sensitive(has_apps && !busy && !checking);
         self.detail_check
             .set_sensitive(has_selection && !busy && !checking);
         self.detail_copy.set_sensitive(has_selection);
@@ -1075,28 +1037,12 @@ fn field_row(title: &str) -> adw::ActionRow {
     row
 }
 
-fn popover_menu(entries: &[(&str, &str)]) -> (gtk::Popover, Vec<gtk::Button>) {
-    let popover = gtk::Popover::new();
-    popover.add_css_class("menu");
-
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    content.set_margin_top(6);
-    content.set_margin_bottom(6);
-    content.set_margin_start(6);
-    content.set_margin_end(6);
-
-    let mut buttons = Vec::new();
-    for (label, accessible_name) in entries {
-        let button = gtk::Button::with_label(label);
-        button.add_css_class("flat");
-        button.set_halign(gtk::Align::Start);
-        set_accessible_name(&button, accessible_name);
-        content.append(&button);
-        buttons.push(button);
-    }
-
-    popover.set_child(Some(&content));
-    (popover, buttons)
+fn action_row(title: &str, icon_name: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title(title).build();
+    row.set_activatable(true);
+    let icon = gtk::Image::from_icon_name(icon_name);
+    row.add_prefix(&icon);
+    row
 }
 
 fn confirm_remove<P, F>(parent: &P, package: &str, on_confirm: F)

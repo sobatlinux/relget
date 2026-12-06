@@ -2,6 +2,23 @@ use gtk4 as gtk;
 use libadwaita as adw;
 
 use adw::prelude::*;
+use gtk::gio;
+
+pub fn build_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+
+    let actions = gio::Menu::new();
+    actions.append(Some("Check All"), Some("win.check-all"));
+    actions.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+
+    let app = gio::Menu::new();
+    app.append(Some("About relget"), Some("win.about"));
+    app.append(Some("Quit"), Some("app.quit"));
+
+    menu.append_section(None, &actions);
+    menu.append_section(None, &app);
+    menu
+}
 
 pub fn show_about(parent: &impl IsA<gtk::Widget>) {
     let dialog = adw::AboutDialog::builder()

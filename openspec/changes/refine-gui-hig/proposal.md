@@ -7,7 +7,7 @@ The libadwaita GUI is functional, but it is still shaped like a plain GTK form: 
 ## What Changes
 
 - Replace the flat list with an adaptive master-detail layout: `AdwNavigationSplitView` with a selectable application sidebar and a content page, collapsing to push navigation below a `640sp` breakpoint.
-- Give each application a detail page showing source, package name, upstream version, installed version, candidate EVR, last-checked time, and status, with the primary Install/Update action in the header and secondary actions in an overflow menu.
+- Give each application a detail page showing source, package name, upstream version, installed version, candidate EVR, last-checked time, and status, with the primary Install/Update action in the header and Check, Copy Source, and Remove in a Manage group on the page.
 - Rebuild the add-source dialog as an `AdwDialog` containing an `AdwPreferencesPage` form (`AdwEntryRow`, `AdwSwitchRow`) with inline validation and a bottom action bar.
 - Merge prepare, plan preview, confirmation, and progress into one `AdwDialog`: structured plan fields in preference rows, the dnf transaction preview and streamed log in expandable rows, and Cancel/Install in a bottom bar.
 - Add sidebar search/filtering, an application menu with Check All, Keyboard Shortcuts, About, and Quit, plus keyboard shortcuts for the common actions.

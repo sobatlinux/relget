@@ -126,6 +126,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("shortcuts dialog opens");
 
     session
+        .locate("//Button[@name='Main menu']")
+        .first()
+        .click()
+        .await?;
+    let main_menu_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-main-menu.png", main_menu_png)?;
+    session.press_chord("Escape").await?;
+    println!("main menu opens");
+
+    session
         .locate("//Button[@name='Add repository']")
         .click()
         .await?;
@@ -177,7 +187,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//ListItem[contains(@name,'owner/repo')]")
         .click()
         .await?;
-    session.press_chord("Ctrl+Shift+r").await?;
+    session
+        .locate("//ListItem[@name='Check for Updates']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//ListItem[@name='Check for Updates']")
+        .click()
+        .await?;
     session
         .locate("//Label[@name='not installed']")
         .with_timeout(Duration::from_secs(30))
@@ -245,7 +263,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(installed_toast);
     println!("install recorded");
 
-    session.press_chord("Ctrl+Shift+Delete").await?;
+    if let Err(error) = session
+        .locate("//ListItem[@name='Remove Application']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_enabled()
+        .await
+    {
+        eprintln!("remove row wait failed: {error}");
+        let tree = session.dump_tree().await?;
+        std::fs::write("/tmp/opencode/relget-remove-row-fail-tree.txt", &tree)?;
+        let png = session.take_screenshot().await?;
+        std::fs::write("/tmp/opencode/relget-remove-row-fail.png", png)?;
+        return Err(error.into());
+    }
+    session
+        .locate("//ListItem[@name='Remove Application']")
+        .click()
+        .await?;
     if let Err(error) = session
         .locate("//AlertDialog//Button[@name='Remove']")
         .with_timeout(Duration::from_secs(10))
@@ -296,7 +330,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//ListItem[contains(@name,'owner/warn')]")
         .click()
         .await?;
-    session.press_chord("Ctrl+Shift+r").await?;
+    session
+        .locate("//ListItem[@name='Check for Updates']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//ListItem[@name='Check for Updates']")
+        .click()
+        .await?;
     let warning = session
         .locate("//Label[contains(@name,'could not read RPM metadata')]")
         .with_timeout(Duration::from_secs(30));
