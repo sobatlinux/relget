@@ -48,7 +48,7 @@ This is a mechanical move plus the layout work; it avoids growing a single file 
 Use `AdwNavigationSplitView`:
 
 - Sidebar: `AdwNavigationPage` (tag `sidebar`) containing an `AdwToolbarView` with:
-  - `AdwHeaderBar`: title "Applications", Add button, search toggle, primary menu.
+  - `AdwHeaderBar`: title "Applications"; Add at the leading edge; search toggle and application menu at the trailing edge.
   - `AdwBanner` for persistent warnings.
   - `GtkSearchBar` + `GtkSearchEntry`.
   - A `GtkStack` switching between the selectable `GtkListBox` (`navigation-sidebar`, single selection) and a no-results `AdwStatusPage`.
@@ -76,7 +76,7 @@ Alternatives: keep inline buttons (clutter, three competing actions); a detail o
 
 ### Add dialog as an adaptive form
 
-Replace the `GtkWindow` with `AdwDialog` (`content-width` 480, `follows-content-size = true`):
+Replace the `GtkWindow` with `AdwDialog` (`content-width` 560, an explicit 520-wide form, and `follows-content-size = true` for adaptive height). The explicit form width prevents the preferences page from collapsing to its narrow natural width:
 
 - `AdwToolbarView` with an `AdwHeaderBar` titled "Add Application".
 - Bottom bar: Cancel and Add (suggested). Enter in the source row submits.

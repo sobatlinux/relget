@@ -45,6 +45,7 @@ pub fn show(app: &Rc<App>) {
     }
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.set_size_request(520, -1);
     content.append(&banner);
     content.append(&page);
 
@@ -72,7 +73,7 @@ pub fn show(app: &Rc<App>) {
 
     let dialog = adw::Dialog::builder()
         .title("Add Application")
-        .content_width(480)
+        .content_width(560)
         .follows_content_size(true)
         .child(&toolbar)
         .build();

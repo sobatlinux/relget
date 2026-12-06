@@ -91,6 +91,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .click()
         .await?;
     session.type_text("github:owner/repo").await?;
+    let add_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-add-dialog.png", add_png)?;
     session
         .locate("//Button[@name='Add']")
         .pointer_click(PointerButton::Left)
