@@ -25,21 +25,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let package = relget_core::rpm::query_rpm_file(&rpm_path)?;
     let expected_evr = package.evr.to_string();
     let full_size = full_bytes.len() as u64;
-    let prefix = full_bytes[..full_bytes.len().min(64 * 1024)].to_vec();
     let arch = host_arch();
 
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let address = listener.local_addr()?;
     let base_url = format!("http://{address}");
-    let releases = releases_json(&base_url, &arch, full_size, &digest);
+    let releases_main = releases_json(&base_url, &arch, full_size, &digest, "tool", "/tool.rpm");
+    let releases_cancel =
+        releases_json(&base_url, &arch, full_size, &digest, "cancel", "/tool.rpm");
+    let releases_fail = releases_json(&base_url, &arch, full_size, &digest, "fail", "/fail.rpm");
     let responses = vec![
-        releases.clone().into_bytes(),
-        prefix,
-        releases.clone().into_bytes(),
-        full_bytes,
-        releases.into_bytes(),
+        releases_main.clone().into_bytes(),
+        full_bytes.clone(),
+        releases_cancel.into_bytes(),
+        full_bytes.clone(),
+        releases_fail.into_bytes(),
+        b"not an rpm".to_vec(),
+        releases_main.clone().into_bytes(),
         vec![0u8; 256 * 1024],
         vec![0u8; 1024 * 1024],
+        releases_main.into_bytes(),
+        full_bytes,
     ];
     std::thread::spawn(move || serve(listener, responses));
 
@@ -82,6 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     println!("empty state visible");
 
+    // Track Only path: search, menus, duplicate/invalid errors, and Stop Tracking.
     session
         .locate("//Button[@name='Add repository']")
         .click()
@@ -90,19 +97,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//ListItem[contains(@name,'GitHub Repository')]")
         .click()
         .await?;
-    session.type_text("github:owner/repo").await?;
-    let add_png = session.take_screenshot().await?;
-    std::fs::write("/tmp/opencode/relget-add-dialog.png", add_png)?;
+    session.type_text("github:owner/track").await?;
     session
-        .locate("//Button[@name='Add']")
+        .locate("//Button[@name='Track Only']")
         .pointer_click(PointerButton::Left)
         .await?;
     session
-        .locate("//ListItem[contains(@name,'owner/repo')]")
+        .locate("//ListItem[contains(@name,'owner/track')]")
         .with_timeout(Duration::from_secs(15))
         .wait_for_enabled()
         .await?;
-    println!("source added");
+    println!("track only source added");
 
     session.press_chord("Ctrl+f").await?;
     session.type_text("zzz").await?;
@@ -113,7 +118,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     session.press_chord("Escape").await?;
     session
-        .locate("//ListItem[contains(@name,'owner/repo')]")
+        .locate("//ListItem[contains(@name,'owner/track')]")
         .wait_for_visible()
         .await?;
     println!("search filter works");
@@ -145,9 +150,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//ListItem[contains(@name,'GitHub Repository')]")
         .click()
         .await?;
-    session.type_text("github:owner/repo").await?;
+    session.type_text("github:owner/track").await?;
     session
-        .locate("//Button[@name='Add']")
+        .locate("//Button[@name='Track Only']")
         .pointer_click(PointerButton::Left)
         .await?;
     session
@@ -171,7 +176,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     session.type_text("owner").await?;
     session
-        .locate("//Button[@name='Add']")
+        .locate("//Dialog//Button[@name='Install']")
         .pointer_click(PointerButton::Left)
         .await?;
     session
@@ -186,29 +191,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("invalid rejected");
 
     session
-        .locate("//ListItem[contains(@name,'owner/repo')]")
+        .locate("//ListItem[contains(@name,'owner/track')]")
         .click()
         .await?;
     session
-        .locate("//ListItem[@name='Check for Updates']")
+        .locate("//ListItem[@name='Stop Tracking']")
         .with_timeout(Duration::from_secs(10))
         .wait_for_enabled()
         .await?;
     session
-        .locate("//ListItem[@name='Check for Updates']")
+        .locate("//ListItem[@name='Stop Tracking']")
         .click()
         .await?;
     session
-        .locate("//Label[@name='not installed']")
+        .locate("//AlertDialog//Button[@name='Stop Tracking']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//AlertDialog//Button[@name='Stop Tracking']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//Label[@name='No applications tracked']")
         .with_timeout(Duration::from_secs(30))
         .wait_for_present()
         .await?;
-    println!("check completed: not installed");
+    println!("stop tracking works");
 
+    // Direct install from the add dialog.
     session
-        .locate("//Window[@name='relget']//Button[@name='Install']")
-        .with_timeout(Duration::from_secs(15))
+        .locate("//Button[@name='Add repository']")
         .click()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("github:owner/repo").await?;
+    let add_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-add-dialog.png", add_png)?;
+    session
+        .locate("//Dialog//Button[@name='Install']")
+        .pointer_click(PointerButton::Left)
         .await?;
     session
         .locate("//Dialog")
@@ -235,7 +260,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Err(error.into());
     }
-    println!("plan ready");
+    println!("plan ready without check");
     for label in ["Checksum", "Signature", "Transaction Preview"] {
         session
             .locate(&format!("//Dialog//ListItem[@name='{label}']"))
@@ -265,40 +290,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(installed_toast);
     println!("install recorded");
 
-    if let Err(error) = session
+    session
         .locate("//ListItem[@name='Remove Application']")
         .with_timeout(Duration::from_secs(10))
         .wait_for_enabled()
-        .await
-    {
-        eprintln!("remove row wait failed: {error}");
-        let tree = session.dump_tree().await?;
-        std::fs::write("/tmp/opencode/relget-remove-row-fail-tree.txt", &tree)?;
-        let png = session.take_screenshot().await?;
-        std::fs::write("/tmp/opencode/relget-remove-row-fail.png", png)?;
-        return Err(error.into());
-    }
+        .await?;
     session
         .locate("//ListItem[@name='Remove Application']")
         .click()
         .await?;
-    if let Err(error) = session
+    session
         .locate("//AlertDialog//Button[@name='Remove']")
         .with_timeout(Duration::from_secs(10))
         .wait_for_enabled()
-        .await
-    {
-        eprintln!("remove wait failed: {error}");
-        if let Ok(log) = std::fs::read_to_string(log_path) {
-            eprintln!("--- GUI stderr ---\n{log}\n--- end ---");
-        }
-        let png = session.take_screenshot().await?;
-        std::fs::write("/tmp/opencode/relget-remove-fail.png", png)?;
-        let tree = session.dump_tree().await?;
-        std::fs::write("/tmp/opencode/relget-remove-fail-tree.txt", &tree)?;
-        eprintln!("tree length {}", tree.len());
-        return Err(error.into());
-    }
+        .await?;
     session
         .locate("//AlertDialog//Button[@name='Remove']")
         .pointer_click(PointerButton::Left)
@@ -308,7 +313,68 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_timeout(Duration::from_secs(30))
         .wait_for_present()
         .await?;
+
     println!("remove completed; empty state visible (expected {expected_evr})");
+
+    // Cancelling a new install removes the newly added source.
+    session
+        .locate("//Button[@name='Add repository']")
+        .click()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("github:owner/cancel").await?;
+    session
+        .locate("//Dialog//Button[@name='Install']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//Dialog//Button[@name='Install']")
+        .with_timeout(Duration::from_secs(30))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//Dialog//Button[@name='Cancel']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//Label[@name='No applications tracked']")
+        .with_timeout(Duration::from_secs(30))
+        .wait_for_present()
+        .await?;
+    println!("new source cancel removed");
+
+    // A failed new install removes the newly added source and reports it.
+    session
+        .locate("//Button[@name='Add repository']")
+        .click()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("github:owner/fail").await?;
+    session
+        .locate("//Dialog//Button[@name='Install']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//AlertDialog//Label[contains(@name,'new source was removed')]")
+        .with_timeout(Duration::from_secs(30))
+        .wait_for_present()
+        .await?;
+    session
+        .locate("//AlertDialog//Button[@name='Close']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//Label[@name='No applications tracked']")
+        .with_timeout(Duration::from_secs(30))
+        .wait_for_present()
+        .await?;
+    println!("new source failure removed");
 
     session
         .locate("//Button[@name='Add repository']")
@@ -320,7 +386,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     session.type_text("github:owner/warn").await?;
     session
-        .locate("//Button[@name='Add']")
+        .locate("//Button[@name='Track Only']")
         .pointer_click(PointerButton::Left)
         .await?;
     session
@@ -370,6 +436,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(warning);
     println!("warning banner shown and dismissed");
 
+    // Install on an already-tracked source reuses it; cancelling keeps tracking.
+    session
+        .locate("//Button[@name='Add repository']")
+        .click()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("github:owner/warn").await?;
+    session
+        .locate("//Dialog//Button[@name='Install']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//Dialog//Button[@name='Install']")
+        .with_timeout(Duration::from_secs(30))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//Dialog//Button[@name='Cancel']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'owner/warn')]")
+        .with_timeout(Duration::from_secs(15))
+        .wait_for_visible()
+        .await?;
+    println!("existing source reused and survives cancel");
+
     let png = session.take_screenshot().await?;
     std::fs::write("/tmp/opencode/relget-gui-test.png", png)?;
 
@@ -400,7 +496,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     session.type_text("github:narrow/repo").await?;
     session
-        .locate("//Button[@name='Add']")
+        .locate("//Button[@name='Track Only']")
         .pointer_click(PointerButton::Left)
         .await?;
     session
@@ -494,7 +590,14 @@ async fn start_session(
     Ok(Arc::new(session))
 }
 
-fn releases_json(base_url: &str, arch: &str, size: u64, digest: &str) -> String {
+fn releases_json(
+    base_url: &str,
+    arch: &str,
+    size: u64,
+    digest: &str,
+    asset_prefix: &str,
+    download_path: &str,
+) -> String {
     format!(
         r#"[
   {{
@@ -505,8 +608,8 @@ fn releases_json(base_url: &str, arch: &str, size: u64, digest: &str) -> String 
     "prerelease": false,
     "assets": [
       {{
-        "name": "tool-9.0.0-1.{arch}.rpm",
-        "browser_download_url": "{base_url}/tool.rpm",
+        "name": "{asset_prefix}-9.0.0-1.{arch}.rpm",
+        "browser_download_url": "{base_url}{download_path}",
         "size": {size},
         "digest": "sha256:{digest}"
       }}

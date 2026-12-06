@@ -25,6 +25,8 @@ pub struct ActivityDialog {
     cancel: gtk::Button,
     prepared: RefCell<Option<PreparedInstall>>,
     generation: u64,
+    app_id: String,
+    created_source: bool,
     paths: Paths,
     sender: Sender<UiEvent>,
     action_row: adw::ActionRow,
@@ -49,12 +51,15 @@ impl ActivityDialog {
         sender: Sender<UiEvent>,
         app_id: String,
         generation: u64,
+        created_source: bool,
         app: Weak<App>,
     ) -> Rc<Self> {
         let this = Self::build(
             format!("Installing {app_id}"),
             "Preparing…",
             true,
+            app_id,
+            created_source,
             paths,
             sender,
             generation,
@@ -76,6 +81,8 @@ impl ActivityDialog {
             format!("Removing {package}"),
             "Removing…",
             false,
+            String::new(),
+            false,
             paths,
             sender,
             generation,
@@ -92,6 +99,8 @@ impl ActivityDialog {
         title_text: String,
         initial_step: &str,
         can_close: bool,
+        app_id: String,
+        created_source: bool,
         paths: Paths,
         sender: Sender<UiEvent>,
         generation: u64,
@@ -239,6 +248,8 @@ impl ActivityDialog {
             cancel,
             prepared: RefCell::new(None),
             generation,
+            app_id,
+            created_source,
             paths,
             sender,
             action_row,
@@ -274,6 +285,7 @@ impl ActivityDialog {
                     this.sender.clone(),
                     prepared,
                     this.generation,
+                    this.created_source,
                 );
             });
         }
@@ -297,6 +309,14 @@ impl ActivityDialog {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    pub fn created_source(&self) -> bool {
+        self.created_source
     }
 
     pub fn set_prepared(&self, prepared: PreparedInstall) {

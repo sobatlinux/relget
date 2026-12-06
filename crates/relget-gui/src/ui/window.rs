@@ -51,7 +51,7 @@ pub fn build_ui(app: &adw::Application) {
     sidebar_header.set_title_widget(Some(&adw::WindowTitle::new("Applications", "")));
 
     let add_button = gtk::Button::from_icon_name("list-add-symbolic");
-    add_button.set_tooltip_text(Some("Add application"));
+    add_button.set_tooltip_text(Some("Install or track an application"));
     set_accessible_name(&add_button, "Add repository");
 
     let search_button = gtk::ToggleButton::new();
@@ -104,14 +104,14 @@ pub fn build_ui(app: &adw::Application) {
     list_scrolled.set_margin_top(6);
     list_scrolled.set_margin_bottom(6);
 
-    let empty_button = gtk::Button::with_label("Add your first application");
+    let empty_button = gtk::Button::with_label("Install your first application");
     empty_button.add_css_class("pill");
     empty_button.add_css_class("suggested-action");
-    set_accessible_name(&empty_button, "Add your first application");
+    set_accessible_name(&empty_button, "Install your first application");
     let empty_page = adw::StatusPage::builder()
         .icon_name("application-x-executable-symbolic")
         .title("No applications tracked")
-        .description("Add a GitHub repository to start tracking releases.")
+        .description("Add a GitHub repository to track releases or install its RPM.")
         .child(&empty_button)
         .build();
 
@@ -160,13 +160,17 @@ pub fn build_ui(app: &adw::Application) {
 
     let detail_check = action_row("Check for Updates", "view-refresh-symbolic");
     let detail_copy = action_row("Copy Source", "edit-copy-symbolic");
+    let detail_stop = action_row("Stop Tracking", "edit-delete-symbolic");
+    detail_stop.set_subtitle("Keep the package installed");
     let detail_remove = action_row("Remove Application", "user-trash-symbolic");
+    detail_remove.set_subtitle("Uninstall and stop tracking");
     detail_remove.add_css_class("error");
 
     let manage = adw::PreferencesGroup::new();
     manage.set_title("Manage");
     manage.add(&detail_check);
     manage.add(&detail_copy);
+    manage.add(&detail_stop);
     manage.add(&detail_remove);
 
     let detail_prefs = adw::PreferencesPage::new();
@@ -234,6 +238,7 @@ pub fn build_ui(app: &adw::Application) {
         actions,
         detail_check,
         detail_copy,
+        detail_stop,
         detail_remove,
     });
 
@@ -342,6 +347,14 @@ pub fn build_ui(app: &adw::Application) {
         ui.detail_copy.connect_activated(move |_| {
             if let Some(ui) = weak.upgrade() {
                 ui.copy_selected_source();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&ui);
+        ui.detail_stop.connect_activated(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.stop_tracking_selected();
             }
         });
     }
@@ -477,6 +490,7 @@ pub struct App {
     actions: Actions,
     detail_check: adw::ActionRow,
     detail_copy: adw::ActionRow,
+    detail_stop: adw::ActionRow,
     detail_remove: adw::ActionRow,
 }
 
@@ -594,12 +608,17 @@ impl App {
         let Some(snapshot) = self.selected_snapshot() else {
             return;
         };
-        if self.busy.get() || self.check_running.get() || snapshot.status == UpdateStatus::UpToDate
-        {
+        if snapshot.status == UpdateStatus::UpToDate {
+            return;
+        }
+        self.start_install_for(snapshot.app.id, false);
+    }
+
+    fn start_install_for(self: &Rc<Self>, app_id: String, created: bool) {
+        if self.busy.get() || self.check_running.get() {
             return;
         }
 
-        let app_id = snapshot.app.id.clone();
         let generation = self.next_generation();
         self.busy.set(true);
         self.update_actions();
@@ -610,10 +629,61 @@ impl App {
             self.sender.clone(),
             app_id.clone(),
             generation,
+            created,
             Rc::downgrade(self),
         );
         *self.activity.borrow_mut() = Some(activity);
-        events::spawn_prepare(self.paths.clone(), self.sender.clone(), app_id, generation);
+        events::spawn_prepare(
+            self.paths.clone(),
+            self.sender.clone(),
+            app_id,
+            generation,
+            created,
+        );
+    }
+
+    pub(crate) fn install_from_add(
+        self: &Rc<Self>,
+        app_id: String,
+        created: bool,
+        note: Option<String>,
+    ) {
+        self.selected_id.replace(Some(app_id.clone()));
+        if let Some(note) = note {
+            self.toast(&note);
+        }
+        self.refresh_list();
+        self.start_install_for(app_id, created);
+    }
+
+    pub(crate) fn track_from_add(&self, app_id: String, note: Option<String>) {
+        self.selected_id.replace(Some(app_id));
+        if let Some(note) = note {
+            self.toast(&note);
+        }
+        self.refresh_list();
+    }
+
+    fn stop_tracking_selected(self: &Rc<Self>) {
+        if self.busy.get() {
+            return;
+        }
+        let Some(snapshot) = self.selected_snapshot() else {
+            return;
+        };
+        let app_id = snapshot.app.id.clone();
+        let app_id_for_dialog = app_id.clone();
+        let app_id_for_untrack = app_id.clone();
+        let weak = Rc::downgrade(self);
+        confirm_stop_tracking(&self.window, &app_id_for_dialog, move || {
+            if let Some(ui) = weak.upgrade() {
+                events::spawn_untrack(
+                    ui.paths.clone(),
+                    ui.sender.clone(),
+                    app_id_for_untrack.clone(),
+                );
+            }
+        });
     }
 
     fn confirm_remove_selected(self: &Rc<Self>) {
@@ -677,10 +747,6 @@ impl App {
         events::spawn_list(self.paths.clone(), self.sender.clone());
     }
 
-    pub(crate) fn select_after_refresh(&self, id: String) {
-        self.selected_id.replace(Some(id));
-    }
-
     pub(crate) fn activity_closed(&self, generation: u64) {
         let mut slot = self.activity.borrow_mut();
         let matches = slot
@@ -689,12 +755,20 @@ impl App {
         if !matches {
             return;
         }
+        let (created, app_id) = slot
+            .as_ref()
+            .map(|activity| (activity.created_source(), activity.app_id().to_owned()))
+            .unwrap_or((false, String::new()));
         slot.take();
         drop(slot);
         self.busy.set(false);
         self.generation.set(self.generation.get() + 1);
         self.update_actions();
-        self.refresh_list();
+        if created {
+            events::spawn_untrack(self.paths.clone(), self.sender.clone(), app_id);
+        } else {
+            self.refresh_list();
+        }
     }
 
     fn handle_event(&self, event: UiEvent) {
@@ -710,6 +784,7 @@ impl App {
             }
             UiEvent::Prepared {
                 generation,
+                created,
                 prepared,
             } => {
                 if generation != self.generation.get() {
@@ -717,7 +792,14 @@ impl App {
                 }
                 if prepared.plan.action == PlanAction::UpToDate {
                     self.finish_activity();
-                    self.toast(&format!("{} is already up to date", prepared.app.id));
+                    if created {
+                        self.toast(&format!(
+                            "{} is already up to date; no longer tracking it",
+                            prepared.app.id
+                        ));
+                    } else {
+                        self.toast(&format!("{} is already up to date", prepared.app.id));
+                    }
                     self.refresh_list();
                     return;
                 }
@@ -766,6 +848,7 @@ impl App {
                         return;
                     }
                     self.finish_activity();
+                    self.refresh_list();
                 }
                 self.stop_checking();
                 self.show_error("Operation failed", &message);
@@ -1004,6 +1087,7 @@ impl App {
         self.detail_check
             .set_sensitive(has_selection && !busy && !checking);
         self.detail_copy.set_sensitive(has_selection);
+        self.detail_stop.set_sensitive(has_selection && !busy);
         self.detail_remove
             .set_sensitive(has_selection && can_remove && !busy);
 
@@ -1046,6 +1130,33 @@ fn action_row(title: &str, icon_name: &str) -> adw::ActionRow {
     let icon = gtk::Image::from_icon_name(icon_name);
     row.add_prefix(&icon);
     row
+}
+
+fn confirm_stop_tracking<P, F>(parent: &P, app_id: &str, on_confirm: F)
+where
+    P: IsA<gtk::Widget>,
+    F: FnOnce() + 'static,
+{
+    let dialog = adw::AlertDialog::new(
+        Some("Stop tracking?"),
+        Some(&format!(
+            "Stop following releases for {app_id}? The installed package will remain."
+        )),
+    );
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("stop", "Stop Tracking");
+    dialog.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+
+    let callback = RefCell::new(Some(on_confirm));
+    dialog.choose(Some(parent), None::<&gio::Cancellable>, move |response| {
+        if response.as_str() == "stop" {
+            if let Some(callback) = callback.borrow_mut().take() {
+                callback();
+            }
+        }
+    });
 }
 
 fn confirm_remove<P, F>(parent: &P, package: &str, on_confirm: F)

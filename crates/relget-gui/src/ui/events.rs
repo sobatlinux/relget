@@ -1,6 +1,6 @@
 use async_channel::Sender;
 
-use relget_core::dnf::{Escalation, InstallOutcome, RemovalOutcome};
+use relget_core::dnf::{Escalation, InstallOutcome, PlanAction, RemovalOutcome};
 use relget_core::error::Result;
 use relget_core::operations::{AppSnapshot, Operations, PreparedInstall};
 use relget_core::paths::Paths;
@@ -21,6 +21,7 @@ pub enum UiEvent {
     },
     Prepared {
         generation: u64,
+        created: bool,
         prepared: Box<PreparedInstall>,
     },
     Progress {
@@ -102,26 +103,47 @@ pub fn spawn_check(paths: Paths, sender: Sender<UiEvent>, app_id: Option<String>
     });
 }
 
-pub fn spawn_prepare(paths: Paths, sender: Sender<UiEvent>, app_id: String, generation: u64) {
+pub fn spawn_prepare(
+    paths: Paths,
+    sender: Sender<UiEvent>,
+    app_id: String,
+    generation: u64,
+    created: bool,
+) {
     std::thread::spawn(move || {
         let mut progress = GuiProgress {
             sender: sender.clone(),
             generation,
         };
         let result = (|| -> Result<PreparedInstall> {
-            let mut operations = Operations::open(paths, Escalation::Pkexec)?;
+            let mut operations = Operations::open(paths.clone(), Escalation::Pkexec)?;
             operations.prepare_install(&app_id, &mut progress)
         })();
 
         let _ = match result {
-            Ok(prepared) => sender.send_blocking(UiEvent::Prepared {
-                generation,
-                prepared: Box::new(prepared),
-            }),
-            Err(error) => sender.send_blocking(UiEvent::Error {
-                generation: Some(generation),
-                message: error.to_string(),
-            }),
+            Ok(prepared) => {
+                if created && prepared.plan.action == PlanAction::UpToDate {
+                    cleanup_new_source(&paths, &app_id);
+                }
+                sender.send_blocking(UiEvent::Prepared {
+                    generation,
+                    created,
+                    prepared: Box::new(prepared),
+                })
+            }
+            Err(error) => {
+                let mut message = error.to_string();
+                if created {
+                    cleanup_new_source(&paths, &app_id);
+                    message.push_str(
+                        "\n\nThe new source was removed because the install did not complete.",
+                    );
+                }
+                sender.send_blocking(UiEvent::Error {
+                    generation: Some(generation),
+                    message,
+                })
+            }
         };
     });
 }
@@ -131,6 +153,7 @@ pub fn spawn_execute(
     sender: Sender<UiEvent>,
     prepared: PreparedInstall,
     generation: u64,
+    created: bool,
 ) {
     std::thread::spawn(move || {
         let mut progress = GuiProgress {
@@ -138,7 +161,7 @@ pub fn spawn_execute(
             generation,
         };
         let result = (|| -> Result<InstallOutcome> {
-            let mut operations = Operations::open(paths, Escalation::Pkexec)?;
+            let mut operations = Operations::open(paths.clone(), Escalation::Pkexec)?;
             operations.execute_install(&prepared, &mut progress)
         })();
 
@@ -147,12 +170,45 @@ pub fn spawn_execute(
                 generation,
                 evr: outcome.package.evr.to_string(),
             }),
+            Err(error) => {
+                let mut message = error.to_string();
+                if created {
+                    cleanup_new_source(&paths, &prepared.app.id);
+                    message.push_str(
+                        "\n\nThe new source was removed because the install did not complete.",
+                    );
+                }
+                sender.send_blocking(UiEvent::Error {
+                    generation: Some(generation),
+                    message,
+                })
+            }
+        };
+    });
+}
+
+pub fn spawn_untrack(paths: Paths, sender: Sender<UiEvent>, app_id: String) {
+    std::thread::spawn(move || {
+        let result = (|| -> Result<Vec<AppSnapshot>> {
+            let mut operations = Operations::open(paths, Escalation::Pkexec)?;
+            operations.untrack(&app_id)?;
+            operations.list()
+        })();
+
+        let _ = match result {
+            Ok(list) => sender.send_blocking(UiEvent::List(list)),
             Err(error) => sender.send_blocking(UiEvent::Error {
-                generation: Some(generation),
+                generation: None,
                 message: error.to_string(),
             }),
         };
     });
+}
+
+fn cleanup_new_source(paths: &Paths, app_id: &str) {
+    if let Ok(mut operations) = Operations::open(paths.clone(), Escalation::Pkexec) {
+        let _ = operations.untrack(app_id);
+    }
 }
 
 pub fn spawn_remove(paths: Paths, sender: Sender<UiEvent>, app_id: String, generation: u64) {
