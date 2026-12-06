@@ -25,7 +25,7 @@
 
 ## 5. Integration
 
-- [ ] 5.1 Push the branch and verify both CI jobs are green.
+- [x] 5.1 Push the branch and verify both CI jobs are green.
 
 ## Workflow follow-up
 
