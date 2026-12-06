@@ -8,20 +8,23 @@ Think "Obtainium for Linux", starting narrow: **GitHub releases + traditional Fe
 
 ## Status
 
-Working CLI MVP: `add`, `install`, `list`, `resolve`, `check`, `upgrade`, `remove`, `untrack`.
+Working CLI: `add`, `install`, `list`, `resolve`, `check`, `upgrade`, `remove`, `untrack`, `cache`.
+
+Native GTK4/libadwaita GUI: tracked-app list, add/check, plan preview, install/upgrade/remove, progress, and polkit-based authorization.
 
 `check` reads a bounded RPM header prefix, so it can recognize packages installed outside relget and compare the exact RPM EVR instead of the release tag.
 
 Downloads and `dnf5` transactions stream progress to stderr. `install`, `upgrade`, `remove`, and `cache` support `--json` for scripting, and `relget cache` manages downloaded files.
 
-Not implemented yet: GUI, AppImage, Flatpak, `.deb`, PackageKit, other release sources, background update checks.
+Not implemented yet: AppImage, Flatpak, `.deb`, PackageKit, other release sources, background update checks.
 
 ## Requirements
 
 - **Fedora 41+** (traditional Workstation/Server, not RPM-OSTree/Atomic)
 - `dnf5` and `rpm`
-- `sudo` for install/remove — only the `dnf5` call is escalated
+- `sudo` for CLI install/remove, or **polkit** for the GUI — relget never handles a password
 - Network access to GitHub (`GITHUB_TOKEN` is optional but recommended for rate limits)
+- GTK4 and libadwaita development packages to build the GUI: `gtk4-devel libadwaita-devel`
 
 ## Build
 
@@ -30,11 +33,21 @@ cargo build --release
 ./target/release/relget --help
 ```
 
-Install the binary:
+Install the CLI:
 
 ```sh
 cargo install --path crates/relget-cli
 ```
+
+Build and run the native GUI:
+
+```sh
+cargo run -p relget-gui
+```
+
+The GUI uses the system polkit agent (`pkexec`) for install/remove. Desktop
+integration files are in `data/` (`org.sobatlinux.Relget.desktop`, icon,
+metainfo). Flatpak is not supported.
 
 ## Usage
 

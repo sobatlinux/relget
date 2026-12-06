@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.sobatlinux.Relget</id>
+  <name>relget</name>
+  <summary>Track upstream GitHub releases and install Fedora RPMs</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      relget tracks upstream GitHub releases and installs or updates the matching
+      RPM through dnf5, while the system package manager keeps ownership of files
+      and dependencies.
+    </p>
+    <p>
+      Privileged operations are performed through the system polkit agent; relget
+      never prompts for or stores a password.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.sobatlinux.Relget.desktop</launchable>
+  <url type="homepage">https://github.com/sobatlinux/relget</url>
+  <developer_name>sobatlinux</developer_name>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-06"/>
+  </releases>
+</component>

@@ -10,6 +10,17 @@ use crate::version::{update_status, Evr, UpdateStatus};
 
 const DNF5: &str = "dnf5";
 
+/// How the package-manager operation is authorized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Escalation {
+    /// CLI path: password prompt through sudo.
+    Sudo,
+    /// GUI path: system polkit agent through pkexec.
+    Pkexec,
+    /// Tests or an explicitly unprivileged adapter.
+    None,
+}
+
 /// What an install plan will do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanAction {
@@ -88,24 +99,31 @@ pub struct RemovalOutcome {
 /// Thin wrapper around the host `dnf5`, with escalation and test injection.
 pub struct Dnf5 {
     program: String,
-    escalate: bool,
+    escalation: Escalation,
     env: Vec<(String, String)>,
 }
 
 impl Dnf5 {
-    /// The real adapter: escalate only mutating operations, via sudo.
+    /// The real adapter. Escalates only mutating operations.
     ///
     /// `RELGET_DNF5` can point at an alternative binary and
-    /// `RELGET_DNF5_ESCALATE=0` disables sudo; both exist for tests.
-    pub fn system() -> Self {
-        let program = std::env::var("RELGET_DNF5").unwrap_or_else(|_| DNF5.to_owned());
-        let escalate = std::env::var("RELGET_DNF5_ESCALATE")
-            .map(|value| value != "0")
-            .unwrap_or(true);
+    /// `RELGET_DNF5_ESCALATE=0` disables escalation; both exist for tests.
+    pub fn system(escalation: Escalation) -> Self {
+        let escalation = match std::env::var("RELGET_DNF5_ESCALATE").as_deref() {
+            Ok("0") => Escalation::None,
+            _ => escalation,
+        };
+        let program = std::env::var("RELGET_DNF5").unwrap_or_else(|_| {
+            if escalation == Escalation::Pkexec {
+                "/usr/bin/dnf5".to_owned()
+            } else {
+                DNF5.to_owned()
+            }
+        });
 
         Self {
             program,
-            escalate,
+            escalation,
             env: Vec::new(),
         }
     }
@@ -114,18 +132,28 @@ impl Dnf5 {
     pub fn for_tests(path: &Path) -> Self {
         Self {
             program: DNF5.into(),
-            escalate: false,
+            escalation: Escalation::None,
             env: vec![("PATH".into(), path.display().to_string())],
         }
     }
 
     /// Decide the command and argument vector for an operation.
     fn command_spec(&self, args: &[&str], privileged: bool) -> (String, Vec<String>) {
-        if privileged && self.escalate {
+        let prefix = if privileged {
+            match self.escalation {
+                Escalation::Sudo => Some("sudo"),
+                Escalation::Pkexec => Some("pkexec"),
+                Escalation::None => None,
+            }
+        } else {
+            None
+        };
+
+        if let Some(prefix) = prefix {
             let mut argv = Vec::with_capacity(args.len() + 1);
             argv.push(self.program.clone());
             argv.extend(args.iter().map(|arg| (*arg).to_owned()));
-            ("sudo".into(), argv)
+            (prefix.to_owned(), argv)
         } else {
             (
                 self.program.clone(),
@@ -135,7 +163,7 @@ impl Dnf5 {
     }
 
     fn ensure_not_root_for_escalation(&self) -> Result<()> {
-        if self.escalate {
+        if self.escalation == Escalation::Sudo {
             command::ensure_not_root()?;
         }
         Ok(())
@@ -520,7 +548,7 @@ mod tests {
 
     #[test]
     fn privilege_is_applied_only_to_mutating_commands() {
-        let dnf = Dnf5::system();
+        let dnf = Dnf5::system(Escalation::Sudo);
 
         let (program, argv) = dnf.command_spec(&["install", "x.rpm"], true);
         assert_eq!(program, "sudo");
@@ -529,6 +557,11 @@ mod tests {
         let (program, argv) = dnf.command_spec(&["install", "--assumeno", "x.rpm"], false);
         assert_eq!(program, "dnf5");
         assert_eq!(argv, vec!["install", "--assumeno", "x.rpm"]);
+
+        let pkexec = Dnf5::system(Escalation::Pkexec);
+        let (program, argv) = pkexec.command_spec(&["install", "x.rpm"], true);
+        assert_eq!(program, "pkexec");
+        assert_eq!(argv, vec!["/usr/bin/dnf5", "install", "x.rpm"]);
     }
 
     #[test]

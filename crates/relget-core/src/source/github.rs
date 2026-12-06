@@ -135,6 +135,40 @@ impl GitHubClient {
     }
 }
 
+/// Parse a GitHub repository reference (`owner/repo`, `github:owner/repo`,
+/// or a github.com URL).
+pub fn parse_repo_ref(input: &str) -> Result<SourceConfig> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Err(RelgetError::Usage("empty source".into()));
+    }
+
+    let input = input.strip_prefix("github:").unwrap_or(input);
+    let input = input
+        .strip_prefix("https://github.com/")
+        .or_else(|| input.strip_prefix("http://github.com/"))
+        .unwrap_or(input);
+    let input = input.trim_end_matches('/');
+
+    let mut parts = input.split('/');
+    let owner = parts.next().unwrap_or("");
+    let repo = parts.next().unwrap_or("");
+
+    if owner.trim().is_empty() || repo.trim().is_empty() {
+        return Err(RelgetError::Usage(format!(
+            "expected a GitHub repository as `owner/repo`, got `{input}`"
+        )));
+    }
+    if owner.chars().any(char::is_whitespace) || repo.chars().any(char::is_whitespace) {
+        return Err(RelgetError::Usage(format!(
+            "GitHub owner/repository must not contain whitespace: `{input}`"
+        )));
+    }
+
+    let repo = repo.trim_end_matches(".git");
+    Ok(SourceConfig::github(owner.trim(), repo))
+}
+
 /// Parse and normalize a GitHub releases JSON body. Drafts are dropped.
 pub fn parse_releases(body: &str) -> Result<Vec<Release>> {
     let raw: Vec<GhRelease> = serde_json::from_str(body)?;
@@ -233,6 +267,30 @@ mod tests {
 
     fn source() -> SourceConfig {
         SourceConfig::github("owner", "repo")
+    }
+
+    #[test]
+    fn parses_github_repository_references() {
+        for input in [
+            "owner/repo",
+            "github:owner/repo",
+            "https://github.com/owner/repo",
+            "https://github.com/owner/repo.git",
+            "https://github.com/owner/repo/",
+        ] {
+            assert_eq!(
+                parse_repo_ref(input).unwrap(),
+                SourceConfig::github("owner", "repo"),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_github_references() {
+        assert!(parse_repo_ref("").is_err());
+        assert!(parse_repo_ref("owner").is_err());
+        assert!(parse_repo_ref("owner /repo").is_err());
     }
 
     #[test]

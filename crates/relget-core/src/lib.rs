@@ -13,6 +13,7 @@ pub mod download;
 pub mod error;
 pub mod host;
 pub mod lock;
+pub mod operations;
 pub mod paths;
 pub mod progress;
 pub mod rpm;
