@@ -3,6 +3,7 @@ name = "relget-gui-tests"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "relget-gui-tests"
 
 [dependencies]
 relget-core = { path = "../relget-core" }

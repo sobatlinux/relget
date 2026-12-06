@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use waydriver::{CompositorRuntime, Session, SessionConfig};
+use waydriver::{CompositorRuntime, PointerButton, Session, SessionConfig};
 use waydriver_capture_mutter::MutterCapture;
 use waydriver_compositor_mutter::MutterCompositor;
 use waydriver_input_mutter::MutterInput;
@@ -35,8 +35,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let responses = vec![
         releases.clone().into_bytes(),
         prefix,
-        releases.into_bytes(),
+        releases.clone().into_bytes(),
         full_bytes,
+        releases.into_bytes(),
+        vec![0u8; 256 * 1024],
+        vec![0u8; 1024 * 1024],
     ];
     std::thread::spawn(move || serve(listener, responses));
 
@@ -65,37 +68,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("RUST_BACKTRACE".into(), "1".into()),
     ];
 
-    let mut compositor = MutterCompositor::new();
-    compositor.start(None, None).await?;
-    let state = compositor.state().expect("state after start");
-    let input = MutterInput::new(state.clone());
-    let capture = MutterCapture::new(state);
-
-    let session = Arc::new(
-        Session::start(
-            Box::new(compositor),
-            Box::new(input),
-            Box::new(capture),
-            SessionConfig {
-                command: runner.to_string_lossy().into_owned(),
-                args: Vec::new(),
-                cwd: None,
-                app_name: "relget".into(),
-                video_output: Some(PathBuf::from("/tmp/opencode/relget-gui-test.webm")),
-                video_bitrate: None,
-                video_fps: None,
-                prewarm_visual: false,
-                visual_region_tuning: Default::default(),
-                visual_text_tuning: Default::default(),
-                visual_click_tuning: Default::default(),
-                gsettings_isolated: true,
-                xdg_isolated: true,
-                extra_env,
-                capture_external_effects: false,
-            },
-        )
-        .await?,
-    );
+    let session = start_session(
+        &runner,
+        extra_env.clone(),
+        None,
+        Some(PathBuf::from("/tmp/opencode/relget-gui-test.webm")),
+    )
+    .await?;
 
     session
         .locate("//Label[@name='No applications tracked']")
@@ -108,22 +87,100 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .click()
         .await?;
     session
-        .locate("//TextBox[@name='GitHub repository']")
-        .set_text("github:owner/repo")
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
         .await?;
-    session.locate("//Button[@name='Add']").click().await?;
+    session.type_text("github:owner/repo").await?;
     session
-        .locate("//Button[@name='Check github:owner/repo']")
-        .wait_for_present()
+        .locate("//Button[@name='Add']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'owner/repo')]")
+        .with_timeout(Duration::from_secs(15))
+        .wait_for_enabled()
         .await?;
     println!("source added");
 
+    session.press_chord("Ctrl+f").await?;
+    session.type_text("zzz").await?;
     session
-        .locate("//Button[@name='Check github:owner/repo']")
+        .locate("//Label[@name='No matching applications']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await?;
+    session.press_chord("Escape").await?;
+    session
+        .locate("//ListItem[contains(@name,'owner/repo')]")
+        .wait_for_visible()
+        .await?;
+    println!("search filter works");
+
+    session.press_chord("Ctrl+question").await?;
+    session
+        .locate("//Dialog//Label[@name='Keyboard Shortcuts']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await?;
+    session.press_chord("Escape").await?;
+    println!("shortcuts dialog opens");
+
+    session
+        .locate("//Button[@name='Add repository']")
         .click()
         .await?;
     session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("github:owner/repo").await?;
+    session
+        .locate("//Button[@name='Add']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//Label[contains(@name,'already tracked')]")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await?;
+    session
+        .locate("//Button[@name='Cancel']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    println!("duplicate rejected");
+
+    session
+        .locate("//Button[@name='Add repository']")
+        .click()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("owner").await?;
+    session
+        .locate("//Button[@name='Add']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//Label[contains(@name,'expected a GitHub repository')]")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await?;
+    session
+        .locate("//Button[@name='Cancel']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    println!("invalid rejected");
+
+    session
+        .locate("//ListItem[contains(@name,'owner/repo')]")
+        .click()
+        .await?;
+    session.press_chord("Ctrl+Shift+r").await?;
+    session
         .locate("//Label[@name='not installed']")
+        .with_timeout(Duration::from_secs(30))
         .wait_for_present()
         .await?;
     println!("check completed: not installed");
@@ -133,8 +190,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_timeout(Duration::from_secs(15))
         .click()
         .await?;
+    session
+        .locate("//Dialog")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await?;
+    let preparing_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-preparing.png", preparing_png)?;
     if let Err(error) = session
-        .locate("//Window[not(@name='relget')]//Button[@name='Install']")
+        .locate("//Dialog//Button[@name='Install']")
         .with_timeout(Duration::from_secs(30))
         .wait_for_enabled()
         .await
@@ -142,10 +206,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("wait failed: {error}");
         let tree = session.dump_tree().await?;
         for line in tree.lines() {
-            if line.contains("Window role")
+            if line.contains("Dialog role")
                 || line.contains("Button role")
                 || line.contains("Label role")
-                || line.contains("TextBox role")
             {
                 eprintln!("{line}");
             }
@@ -153,26 +216,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(error.into());
     }
     println!("plan ready");
+    for label in ["Checksum", "Signature", "Transaction Preview"] {
+        session
+            .locate(&format!("//Dialog//ListItem[@name='{label}']"))
+            .with_timeout(Duration::from_secs(10))
+            .wait_for_present()
+            .await?;
+    }
     session
-        .locate("//Window[not(@name='relget')]//Button[@name='Install']")
+        .locate("//Dialog//Label[@name='Ready to install']")
+        .wait_for_present()
+        .await?;
+    let plan_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-plan.png", plan_png)?;
+    session
+        .locate("//Dialog//Button[@name='Install']")
         .with_timeout(Duration::from_secs(15))
-        .click()
+        .pointer_click(PointerButton::Left)
         .await?;
+    let executing_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-executing.png", executing_png)?;
 
-    session
-        .locate("//Window[@name='relget']//Button[@name='Remove github:owner/repo']")
-        .with_timeout(Duration::from_secs(30))
-        .wait_for_enabled()
-        .await?;
+    let installed_toast = session
+        .locate("//Label[contains(@name,'Installed ')]")
+        .with_timeout(Duration::from_secs(30));
+    installed_toast.wait_for_present().await?;
+    installed_toast.wait_for_hidden().await?;
+    drop(installed_toast);
     println!("install recorded");
 
-    session
-        .locate("//Window[@name='relget']//Button[@name='Remove github:owner/repo']")
-        .click()
-        .await?;
+    session.press_chord("Ctrl+Shift+Delete").await?;
     if let Err(error) = session
-        .locate("//Button[@name='Remove']")
-        .with_timeout(Duration::from_secs(5))
+        .locate("//AlertDialog//Button[@name='Remove']")
+        .with_timeout(Duration::from_secs(10))
         .wait_for_enabled()
         .await
     {
@@ -187,13 +263,68 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("tree length {}", tree.len());
         return Err(error.into());
     }
-    session.locate("//Button[@name='Remove']").click().await?;
+    session
+        .locate("//AlertDialog//Button[@name='Remove']")
+        .pointer_click(PointerButton::Left)
+        .await?;
     session
         .locate("//Label[@name='No applications tracked']")
         .with_timeout(Duration::from_secs(30))
         .wait_for_present()
         .await?;
     println!("remove completed; empty state visible (expected {expected_evr})");
+
+    session
+        .locate("//Button[@name='Add repository']")
+        .click()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("github:owner/warn").await?;
+    session
+        .locate("//Button[@name='Add']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'owner/warn')]")
+        .with_timeout(Duration::from_secs(15))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'owner/warn')]")
+        .click()
+        .await?;
+    session.press_chord("Ctrl+Shift+r").await?;
+    let warning = session
+        .locate("//Label[contains(@name,'could not read RPM metadata')]")
+        .with_timeout(Duration::from_secs(30));
+    if let Err(error) = warning.wait_for_present().await {
+        eprintln!("warning wait failed: {error}");
+        let tree = session.dump_tree().await?;
+        std::fs::write("/tmp/opencode/relget-warning-fail-tree.txt", &tree)?;
+        let png = session.take_screenshot().await?;
+        std::fs::write("/tmp/opencode/relget-warning-fail.png", png)?;
+        return Err(error.into());
+    }
+    let dismiss = session.locate("//Button[@name='Dismiss']");
+    let dismiss_matches = dismiss.inspect_all().await?;
+    let dismiss_index = dismiss_matches
+        .iter()
+        .position(|info| {
+            info.states.iter().any(|state| state == "showing")
+                && info.bounds.map(|rect| rect.y < 200).unwrap_or(false)
+        })
+        .unwrap_or(0);
+    dismiss
+        .nth(dismiss_index)
+        .pointer_click(PointerButton::Left)
+        .await?;
+    drop(dismiss);
+    warning.wait_for_hidden().await?;
+    drop(warning);
+    println!("warning banner shown and dismissed");
 
     let png = session.take_screenshot().await?;
     std::fs::write("/tmp/opencode/relget-gui-test.png", png)?;
@@ -203,8 +334,120 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .kill()
         .await?;
 
+    let session = start_session(
+        &runner,
+        extra_env,
+        Some("600x700"),
+        Some(PathBuf::from("/tmp/opencode/relget-gui-narrow.webm")),
+    )
+    .await?;
+
+    session
+        .locate("//Label[@name='No applications tracked']")
+        .wait_for_present()
+        .await?;
+    session
+        .locate("//Button[@name='Add repository']")
+        .click()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("github:narrow/repo").await?;
+    session
+        .locate("//Button[@name='Add']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'narrow/repo')]")
+        .with_timeout(Duration::from_secs(15))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'narrow/repo')]")
+        .click()
+        .await?;
+    if let Err(error) = session
+        .locate("//Label[@name='github:narrow/repo']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await
+    {
+        eprintln!("narrow detail wait failed: {error}");
+        let tree = session.dump_tree().await?;
+        std::fs::write("/tmp/opencode/relget-narrow-fail-tree.txt", &tree)?;
+        let png = session.take_screenshot().await?;
+        std::fs::write("/tmp/opencode/relget-narrow-fail.png", png)?;
+        return Err(error.into());
+    }
+    session
+        .locate("//ListItem[contains(@name,'narrow/repo')]")
+        .wait_for_hidden()
+        .await?;
+    let narrow_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-gui-narrow.png", narrow_png)?;
+
+    let back = session.locate("//Button[@name='Back']");
+    if back.count().await? > 0 {
+        back.click().await?;
+        drop(back);
+        session
+            .locate("//ListItem[contains(@name,'narrow/repo')]")
+            .wait_for_visible()
+            .await?;
+        println!("narrow back navigation works");
+    } else {
+        drop(back);
+    }
+    println!("narrow layout works");
+
+    Arc::try_unwrap(session)
+        .map_err(|_| "narrow session still shared")?
+        .kill()
+        .await?;
+
     println!("GUI E2E PASS");
     Ok(())
+}
+
+async fn start_session(
+    runner: &Path,
+    extra_env: Vec<(String, String)>,
+    resolution: Option<&str>,
+    video: Option<PathBuf>,
+) -> Result<Arc<Session>, Box<dyn std::error::Error>> {
+    let mut compositor = MutterCompositor::new();
+    compositor.start(resolution, None).await?;
+    let state = compositor.state().expect("state after start");
+    let input = MutterInput::new(state.clone());
+    let capture = MutterCapture::new(state);
+
+    let session = Session::start(
+        Box::new(compositor),
+        Box::new(input),
+        Box::new(capture),
+        SessionConfig {
+            command: runner.to_string_lossy().into_owned(),
+            args: Vec::new(),
+            cwd: None,
+            app_name: "relget".into(),
+            video_output: video,
+            video_bitrate: None,
+            video_fps: None,
+            prewarm_visual: false,
+            visual_region_tuning: Default::default(),
+            visual_text_tuning: Default::default(),
+            visual_click_tuning: Default::default(),
+            gsettings_isolated: true,
+            xdg_isolated: true,
+            extra_env,
+            capture_external_effects: false,
+        },
+    )
+    .await?;
+
+    Ok(Arc::new(session))
 }
 
 fn releases_json(base_url: &str, arch: &str, size: u64, digest: &str) -> String {
@@ -236,6 +479,10 @@ fn serve(listener: TcpListener, responses: Vec<Vec<u8>>) {
         };
         let mut request = [0u8; 8192];
         let _ = stream.read(&mut request);
+        std::thread::sleep(Duration::from_millis(250));
+        if body.len() > 512 * 1024 {
+            std::thread::sleep(Duration::from_millis(600));
+        }
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()

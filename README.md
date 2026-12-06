@@ -10,7 +10,7 @@ Think "Obtainium for Linux", starting narrow: **GitHub releases + traditional Fe
 
 Working CLI: `add`, `install`, `list`, `resolve`, `check`, `upgrade`, `remove`, `untrack`, `cache`.
 
-Native GTK4/libadwaita GUI: tracked-app list, add/check, plan preview, install/upgrade/remove, progress, and polkit-based authorization.
+Native GTK4/libadwaita GUI: adaptive application list and detail view, add/check, plan preview, install/upgrade/remove, progress, and polkit-based authorization.
 
 `check` reads a bounded RPM header prefix, so it can recognize packages installed outside relget and compare the exact RPM EVR instead of the release tag.
 
@@ -48,6 +48,29 @@ cargo run -p relget-gui
 The GUI uses the system polkit agent (`pkexec`) for install/remove. Desktop
 integration files are in `data/` (`org.sobatlinux.Relget.desktop`, icon,
 metainfo). Flatpak is not supported.
+
+The window is an adaptive master-detail layout: the application list and
+search live in the sidebar, and the selected application opens a detail page
+with its status, source, package, upstream/installed/candidate versions, and
+last check. Install or Update is the primary action; Check, Copy Source, and
+Remove are in the detail overflow menu. On narrow windows the detail page is
+pushed over the list with back navigation. Check warnings appear in a
+dismissible banner, and progress for downloads and `dnf5` runs is shown in a
+single install dialog with expandable transaction preview and log sections.
+
+The primary menu has Check All, Keyboard Shortcuts, About, and Quit. Keyboard
+shortcuts:
+
+| Action | Shortcut |
+|---|---|
+| Add application | `Ctrl+N` |
+| Search | `Ctrl+F` |
+| Check all | `Ctrl+R` |
+| Check selected | `Ctrl+Shift+R` |
+| Copy source | `Ctrl+Shift+C` |
+| Remove selected | `Ctrl+Shift+Delete` |
+| Keyboard shortcuts | `Ctrl+?` |
+| Quit | `Ctrl+Q` |
 
 ## Usage
 
@@ -116,7 +139,7 @@ relget add github:owner/repo --asset 'x86_64\.rpm$' --prerelease
 
 - **No rollback.** The downloaded RPM is kept in the cache and the dnf transaction id is reported, but there is no automatic revert.
 - A later **distro repo update can supersede** the vendor package. relget surfaces drift in `list`/`check` but does not hold packages.
-- Only GitHub + RPM are supported. AppImage, Flatpak, `.deb`, a GUI, and background timers are out of scope for this MVP.
+- Only GitHub + RPM are supported. AppImage, Flatpak, `.deb`, and background timers are out of scope for this MVP.
 - **RPM-OSTree/Atomic hosts are refused** before any download or change.
 - If the RPM header cannot be read (network, unusual header size, or an unsupported asset), `check` falls back to the release tag and warns that the comparison is approximate. An app with no known package name is reported as `unknown` rather than `not installed`.
 - Asset selection is heuristic; use `--asset` when a release has several plausible RPMs.
@@ -142,6 +165,14 @@ GitHub server and a fake `dnf5`, so it never changes host packages.
 ```sh
 cargo build -p relget-gui
 cargo run --manifest-path crates/relget-gui-tests/Cargo.toml
+```
+
+To exercise the real tracked state read-only, the `real_check` binary opens the
+normal relget data directory, selects the tracked EuroOffice entry, and runs a
+check. It does not install or remove packages:
+
+```sh
+cargo run --manifest-path crates/relget-gui-tests/Cargo.toml --bin real_check
 ```
 
 It needs Mutter, PipeWire, WirePlumber, AT-SPI, D-Bus, and the GStreamer
