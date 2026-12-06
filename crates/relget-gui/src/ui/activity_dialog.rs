@@ -118,7 +118,7 @@ impl ActivityDialog {
         progress.set_show_text(true);
         progress.set_text(Some("Working…"));
         progress.set_pulse_step(0.05);
-        progress.pulse();
+        progress.set_visible(false);
 
         let progress_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
         progress_box.set_margin_top(12);
@@ -304,6 +304,7 @@ impl ActivityDialog {
         self.title
             .set_subtitle(&format!("{} {}", plan.package.name, plan.package.evr));
         self.step.set_text("Ready to install");
+        self.progress.set_visible(true);
         self.progress.set_fraction(1.0);
         self.progress.set_text(Some("Ready to install"));
         self.spinner.stop();
@@ -353,6 +354,11 @@ impl ActivityDialog {
     }
 
     pub fn set_download(&self, downloaded: u64, total: Option<u64>) {
+        self.spinner.stop();
+        self.spinner.set_visible(false);
+        self.progress.set_visible(true);
+        self.step.set_text("Downloading…");
+
         if let Some(total) = total.filter(|total| *total > 0) {
             let fraction = (downloaded as f64 / total as f64).min(1.0);
             self.progress.set_fraction(fraction);
@@ -392,7 +398,7 @@ impl ActivityDialog {
         self.spinner.set_visible(true);
         self.step.set_text("Installing…");
         self.title.set_subtitle("Installing…");
-        self.progress.pulse();
+        self.progress.set_visible(false);
         self.progress.set_text(Some("Installing…"));
         self.log_row.set_expanded(true);
     }

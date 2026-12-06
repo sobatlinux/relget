@@ -45,6 +45,7 @@
 - [ ] 6.4 Update the README, spec, and design for the single-menu and Manage-group behavior, run all gates and the E2E, then push and verify CI.
 - [x] 6.5 Move the search toggle to the right side of the sidebar header, next to the app menu, and verify the header layout and search shortcut.
 - [x] 6.6 Give the add-source dialog a usable explicit width instead of shrinking to the form's natural width; verify with an Add-dialog screenshot.
+- [x] 6.7 Show only one install indicator at a time: spinner while preparing/executing, progress bar while downloading or when the plan is ready; verify with prepare/execute screenshots.
 
 ## Workflow follow-up
 

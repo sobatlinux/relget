@@ -95,7 +95,7 @@ Replace the activity `GtkWindow` with a single `AdwDialog` (`content-width` 640,
 
 - Header: `AdwHeaderBar` with `AdwWindowTitle`; subtitle tracks the current step ("Preparing", "Ready to install", "Installing", "Removing").
 - Content: `AdwPreferencesPage`:
-  - "Progress" group: a `GtkProgressBar` (determinate when the asset size is known, pulsing otherwise) and a step label. `GtkSpinner` accompanies indeterminate phases.
+  - "Progress" group: a step label and exactly one indicator: `GtkSpinner` while preparing or executing, and a `GtkProgressBar` while downloading (determinate when the asset size is known, pulsing otherwise) or when the plan is ready.
   - "Package" group: Plan (Install/Upgrade), Package, EVR, Architecture, Asset, Cache status, and Checksum/Signature results from `InstallPlan`.
   - "Transaction Preview" `AdwExpanderRow` containing the plan's `preview` text.
   - "Log" `AdwExpanderRow` containing a monospace `GtkTextView` in a `GtkScrolledWindow`, auto-scrolled to the end.
