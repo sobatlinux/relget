@@ -46,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist/x86_64
-          sha256sum relget-*.rpm relget-gui-*.rpm > ../SHA256SUMS
+          sha256sum relget-[0-9]*.rpm relget-gui-*.rpm > ../SHA256SUMS
           cat ../SHA256SUMS
 
       - name: Publish GitHub release

@@ -19,7 +19,7 @@
 
 ## 4. First release
 
-- [ ] 4.1 Confirm the workspace, spec, and metainfo versions are `0.1.0`, update the metainfo release date if needed, run the full test suite, and commit; verify `cargo test --all`, `cargo fmt --all -- --check`, and `cargo clippy --all-targets -- -D warnings` pass.
+- [x] 4.1 Confirm the workspace, spec, and metainfo versions are `0.1.0`, update the metainfo release date if needed, run the full test suite, and commit; verify `cargo test --all`, `cargo fmt --all -- --check`, and `cargo clippy --all-targets -- -D warnings` pass.
 - [ ] 4.2 Push tag `v0.1.0` and verify the release workflow succeeds and the GitHub release contains both RPMs and `SHA256SUMS`.
 - [ ] 4.3 Install the published RPMs on Fedora 45, run `relget --version`, launch the GUI, and verify the checksum instructions in the README work as written.
 
