@@ -10,7 +10,7 @@
 ## 2. Release workflow
 
 - [x] 2.1 Add `.github/workflows/release.yml` triggered by `v*` tags with `contents: write`; run the version check, source tarball, `rpmbuild`, and the install validation before any upload; verify the workflow YAML parses and the version-check step behaves correctly for matching and mismatched tags.
-- [ ] 2.2 Add `SHA256SUMS` generation and upload both RPMs plus the checksum file to the GitHub release using `softprops/action-gh-release`; verify a real tag run attaches exactly those assets.
+- [x] 2.2 Add `SHA256SUMS` generation and upload both RPMs plus the checksum file to the GitHub release using `softprops/action-gh-release`; verify a real tag run attaches exactly those assets.
 - [x] 2.3 Document the RPM install command, Fedora 45 x86_64 baseline, unsigned-package caveat, and checksum verification in the README; verify the documented commands match the artifact names produced by the build.
 
 ## 3. Validation script
@@ -20,8 +20,8 @@
 ## 4. First release
 
 - [x] 4.1 Confirm the workspace, spec, and metainfo versions are `0.1.0`, update the metainfo release date if needed, run the full test suite, and commit; verify `cargo test --all`, `cargo fmt --all -- --check`, and `cargo clippy --all-targets -- -D warnings` pass.
-- [ ] 4.2 Push tag `v0.1.0` and verify the release workflow succeeds and the GitHub release contains both RPMs and `SHA256SUMS`.
-- [ ] 4.3 Install the published RPMs on Fedora 45, run `relget --version`, launch the GUI, and verify the checksum instructions in the README work as written.
+- [x] 4.2 Push tag `v0.1.0` and verify the release workflow succeeds and the GitHub release contains both RPMs and `SHA256SUMS`.
+- [x] 4.3 Install the published RPMs on Fedora 45, run `relget --version`, launch the GUI, and verify the checksum instructions in the README work as written.
 
 ## Workflow follow-up
 
