@@ -34,7 +34,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let releases_cancel =
         releases_json(&base_url, &arch, full_size, &digest, "cancel", "/tool.rpm");
     let releases_fail = releases_json(&base_url, &arch, full_size, &digest, "fail", "/fail.rpm");
+    let tagged_release = tagged_release_json(&base_url, &arch, full_size, &digest, "auth-v4");
+    let prefix = full_bytes[..full_bytes.len().min(64 * 1024)].to_vec();
     let responses = vec![
+        tagged_release.into_bytes(),
+        prefix,
         releases_main.clone().into_bytes(),
         full_bytes.clone(),
         releases_cancel.into_bytes(),
@@ -96,6 +100,84 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(error.into());
     }
     println!("empty state visible");
+
+    // Tagged app: Track Only with a release tag, then check through the tag endpoint.
+    session
+        .locate("//Button[@name='Add repository']")
+        .click()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'GitHub Repository')]")
+        .click()
+        .await?;
+    session.type_text("github:owner/tagged").await?;
+    session
+        .locate("//Dialog//ListItem[contains(@name,'Release Tag')]")
+        .click()
+        .await?;
+    session.type_text("auth-v4").await?;
+    session
+        .locate("//Button[@name='Track Only']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'owner/tagged#auth-v4')]")
+        .with_timeout(Duration::from_secs(15))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//ListItem[contains(@name,'owner/tagged#auth-v4')]")
+        .click()
+        .await?;
+    session
+        .locate("//Label[@name='github:owner/tagged#auth-v4']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await?;
+    let tagged_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-tagged.png", tagged_png)?;
+    session
+        .locate("//ListItem[@name='Check for Updates']")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_enabled()
+        .await?;
+    session
+        .locate("//ListItem[@name='Check for Updates']")
+        .scroll_into_view()
+        .await?;
+    session
+        .locate("//ListItem[@name='Check for Updates']")
+        .click()
+        .await?;
+    session
+        .locate("//Label[@name='not installed']")
+        .with_timeout(Duration::from_secs(30))
+        .wait_for_present()
+        .await?;
+    let check_toast = session
+        .locate("//Label[@name='Check complete']")
+        .with_timeout(Duration::from_secs(15));
+    check_toast.wait_for_present().await?;
+    check_toast.wait_for_hidden().await?;
+    drop(check_toast);
+    session
+        .locate("//ListItem[@name='Stop Tracking']")
+        .scroll_into_view()
+        .await?;
+    session
+        .locate("//ListItem[@name='Stop Tracking']")
+        .click()
+        .await?;
+    session
+        .locate("//AlertDialog//Button[@name='Stop Tracking']")
+        .pointer_click(PointerButton::Left)
+        .await?;
+    session
+        .locate("//Label[@name='No applications tracked']")
+        .with_timeout(Duration::from_secs(30))
+        .wait_for_present()
+        .await?;
+    println!("tagged app checked and stopped");
 
     // Track Only path: search, menus, duplicate/invalid errors, and Stop Tracking.
     session
@@ -173,6 +255,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//Button[@name='Cancel']")
         .pointer_click(PointerButton::Left)
         .await?;
+    session
+        .locate("//Dialog//Label[@name='Install Application']")
+        .wait_for_hidden()
+        .await?;
     println!("duplicate rejected");
 
     session
@@ -197,6 +283,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//Button[@name='Cancel']")
         .pointer_click(PointerButton::Left)
         .await?;
+    session
+        .locate("//Dialog//Label[@name='Install Application']")
+        .wait_for_hidden()
+        .await?;
     println!("invalid rejected");
 
     session
@@ -210,13 +300,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     session
         .locate("//ListItem[@name='Stop Tracking']")
-        .click()
+        .scroll_into_view()
         .await?;
     session
+        .locate("//ListItem[@name='Stop Tracking']")
+        .click()
+        .await?;
+    if let Err(error) = session
         .locate("//AlertDialog//Button[@name='Stop Tracking']")
         .with_timeout(Duration::from_secs(10))
         .wait_for_enabled()
-        .await?;
+        .await
+    {
+        eprintln!("stop tracking wait failed: {error}");
+        let tree = session.dump_tree().await?;
+        std::fs::write("/tmp/opencode/relget-stop-fail-tree.txt", &tree)?;
+        let png = session.take_screenshot().await?;
+        std::fs::write("/tmp/opencode/relget-stop-fail.png", png)?;
+        return Err(error.into());
+    }
     session
         .locate("//AlertDialog//Button[@name='Stop Tracking']")
         .pointer_click(PointerButton::Left)
@@ -308,6 +410,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//ListItem[@name='Remove Application']")
         .with_timeout(Duration::from_secs(10))
         .wait_for_enabled()
+        .await?;
+    session
+        .locate("//ListItem[@name='Remove Application']")
+        .scroll_into_view()
         .await?;
     session
         .locate("//ListItem[@name='Remove Application']")
@@ -423,6 +529,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//ListItem[@name='Check for Updates']")
         .with_timeout(Duration::from_secs(10))
         .wait_for_enabled()
+        .await?;
+    session
+        .locate("//ListItem[@name='Check for Updates']")
+        .scroll_into_view()
         .await?;
     session
         .locate("//ListItem[@name='Check for Updates']")
@@ -637,6 +747,26 @@ fn releases_json(
     ]
   }}
 ]"#
+    )
+}
+
+fn tagged_release_json(base_url: &str, arch: &str, size: u64, digest: &str, tag: &str) -> String {
+    format!(
+        r#"{{
+    "tag_name": "{tag}",
+    "name": "{tag}",
+    "published_at": "2026-05-01T00:00:00Z",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {{
+        "name": "tool-{tag}-1.{arch}.rpm",
+        "browser_download_url": "{base_url}/tool.rpm",
+        "size": {size},
+        "digest": "sha256:{digest}"
+      }}
+    ]
+}}"#
     )
 }
 

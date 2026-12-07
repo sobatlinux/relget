@@ -70,6 +70,10 @@ without a separate check. **Track Only** adds the repository without
 installing. A source added only for an install is removed again if the install
 fails, is already up to date, or is cancelled before confirmation.
 
+The dialog also accepts an optional **Release Tag**. Tags are exact and let the
+same repository be tracked more than once, for example `ente/ente#auth-v4` and
+`ente/ente#photos-v1`. An explicit tag still respects the prerelease option.
+
 The primary menu has Check All, Keyboard Shortcuts, About, and Quit. Keyboard
 shortcuts:
 
@@ -90,9 +94,18 @@ shortcuts:
 # Track a repository. This does not install anything.
 relget add github:cli/cli
 
+# Track a specific release tag. Quote the target because `#` starts a shell
+# comment. Multiple tags from the same repository are separate apps.
+relget add 'github:ente/ente#auth-v4'
+relget add 'github:ente/ente#photos-v1'
+
+# The same tag can be supplied separately:
+relget add github:ente/ente --tag auth-v4
+
 # Add a source if needed, then install or upgrade it in one step.
 # If you decline or the install fails, a newly added source is removed again.
 relget install github:cli/cli
+relget install 'github:ente/ente#auth-v4'
 
 # JSON for scripting: stdout is one JSON document; prompts/progress go to stderr.
 relget install github:cli/cli --json --yes

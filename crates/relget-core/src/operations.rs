@@ -14,7 +14,7 @@ use crate::paths::Paths;
 use crate::progress::Progress;
 use crate::rpm;
 use crate::selection::select_release;
-use crate::source::github::{parse_repo_ref, GitHubClient};
+use crate::source::github::{parse_app_ref, GitHubClient};
 use crate::state::State;
 use crate::util::now_rfc3339;
 use crate::version::{update_status, Evr, UpdateStatus};
@@ -32,6 +32,8 @@ pub struct AppSnapshot {
 pub struct CheckReport {
     pub id: String,
     pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     pub upstream_version: String,
     pub installed_version: Option<String>,
     pub status: UpdateStatus,
@@ -93,13 +95,18 @@ impl Operations {
     }
 
     pub fn add_source(&mut self, input: &str, policy: SelectionPolicy) -> Result<TrackedApp> {
-        let source = parse_repo_ref(input)?;
+        let (source, inline_tag) = parse_app_ref(input)?;
+        let mut policy = policy;
+        policy.tag = merge_policy_tag(policy.tag.take(), inline_tag)?;
         let _lock = self.lock()?;
 
-        if let Some(existing) = self.state.find_app_by_source(&source)? {
+        if let Some(existing) = self
+            .state
+            .find_app_by_source_and_tag(&source, policy.tag.as_deref())?
+        {
             return Err(RelgetError::Usage(format!(
                 "{} is already tracked as {}",
-                source.slug(),
+                tracked_name(&source, policy.tag.as_deref()),
                 existing.id
             )));
         }
@@ -207,6 +214,7 @@ impl Operations {
             results.push(CheckReport {
                 id: app.id.clone(),
                 source: app.source.slug(),
+                tag: app.policy.tag.clone(),
                 upstream_version: release.version().to_owned(),
                 installed_version: installed_evr,
                 status,
@@ -352,14 +360,31 @@ impl Operations {
             return Ok(app);
         }
 
-        if let Ok(source) = parse_repo_ref(needle) {
-            if let Some(app) = self.state.find_app_by_source(&source)? {
+        if let Ok((source, tag)) = parse_app_ref(needle) {
+            if let Some(app) = self
+                .state
+                .find_app_by_source_and_tag(&source, tag.as_deref())?
+            {
                 return Ok(app);
+            }
+
+            let tags: Vec<String> = self
+                .state
+                .list_apps()?
+                .into_iter()
+                .filter(|app| app.source == source)
+                .filter_map(|app| app.policy.tag)
+                .collect();
+            if !tags.is_empty() {
+                return Err(RelgetError::Usage(format!(
+                    "no tracked application matches `{needle}`; tracked tags: {}",
+                    tags.join(", ")
+                )));
             }
         }
 
         for app in self.state.list_apps()? {
-            if app.source.slug() == needle {
+            if app.display_name() == needle || format!("github:{}", app.display_name()) == needle {
                 return Ok(app);
             }
         }
@@ -370,9 +395,14 @@ impl Operations {
     }
 
     fn fetch_releases(&self, app: &TrackedApp) -> Result<Fetched> {
-        let fetched = self
-            .client
-            .fetch_releases(&app.source, app.etag.as_deref())?;
+        let fetched = match app.policy.tag.as_deref() {
+            Some(tag) => self
+                .client
+                .fetch_release_by_tag(&app.source, tag, app.etag.as_deref())?,
+            None => self
+                .client
+                .fetch_releases(&app.source, app.etag.as_deref())?,
+        };
 
         if fetched.not_modified {
             let cached = self.state.load_releases(&app.id)?;
@@ -433,7 +463,10 @@ struct Fetched {
 }
 
 fn new_app(source: SourceConfig, policy: SelectionPolicy) -> TrackedApp {
-    let id = format!("{}:{}", source.kind(), source.slug());
+    let id = match policy.tag.as_deref() {
+        Some(tag) => format!("{}:{}#{}", source.kind(), source.slug(), tag),
+        None => format!("{}:{}", source.kind(), source.slug()),
+    };
 
     TrackedApp {
         id,
@@ -445,6 +478,26 @@ fn new_app(source: SourceConfig, policy: SelectionPolicy) -> TrackedApp {
         candidate_evr: None,
         last_checked_at: None,
         etag: None,
+    }
+}
+
+fn merge_policy_tag(
+    policy_tag: Option<String>,
+    inline_tag: Option<String>,
+) -> Result<Option<String>> {
+    match (policy_tag, inline_tag) {
+        (Some(left), Some(right)) if left != right => Err(RelgetError::Usage(format!(
+            "conflicting release tags `{left}` and `{right}`"
+        ))),
+        (Some(tag), _) | (None, Some(tag)) => Ok(Some(tag)),
+        (None, None) => Ok(None),
+    }
+}
+
+fn tracked_name(source: &SourceConfig, tag: Option<&str>) -> String {
+    match tag {
+        Some(tag) => format!("{}#{tag}", source.slug()),
+        None => source.slug(),
     }
 }
 
@@ -550,6 +603,55 @@ mod tests {
         assert!(operations
             .add_source("owner", SelectionPolicy::default())
             .is_err());
+    }
+
+    #[test]
+    fn adds_multiple_tags_for_the_same_source() {
+        let Some((_temp, mut operations)) = test_operations() else {
+            eprintln!("skipping: host cannot run operations");
+            return;
+        };
+
+        let auth = operations
+            .add_source("owner/repo#auth-v4", SelectionPolicy::default())
+            .unwrap();
+        let photos = operations
+            .add_source("owner/repo#photos-v1", SelectionPolicy::default())
+            .unwrap();
+
+        assert_eq!(auth.id, "github:owner/repo#auth-v4");
+        assert_eq!(photos.id, "github:owner/repo#photos-v1");
+        assert_eq!(
+            operations.find_app("owner/repo#auth-v4").unwrap().id,
+            auth.id
+        );
+        assert_eq!(
+            operations
+                .find_app("github:owner/repo#photos-v1")
+                .unwrap()
+                .id,
+            photos.id
+        );
+        assert!(operations
+            .add_source("owner/repo#auth-v4", SelectionPolicy::default())
+            .is_err());
+    }
+
+    #[test]
+    fn rejects_conflicting_inline_and_policy_tags() {
+        let Some((_temp, mut operations)) = test_operations() else {
+            eprintln!("skipping: host cannot run operations");
+            return;
+        };
+
+        let policy = SelectionPolicy {
+            tag: Some("photos-v1".into()),
+            ..SelectionPolicy::default()
+        };
+        let error = operations
+            .add_source("owner/repo#auth-v4", policy)
+            .unwrap_err();
+        assert!(error.to_string().contains("conflicting release tags"));
     }
 
     #[test]

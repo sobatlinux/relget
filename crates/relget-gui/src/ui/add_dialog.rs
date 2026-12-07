@@ -7,9 +7,10 @@ use adw::prelude::*;
 
 use relget_core::dnf::Escalation;
 use relget_core::domain::{SelectionPolicy, TrackedApp};
-use relget_core::error::Result;
+use relget_core::error::{RelgetError, Result};
 use relget_core::operations::Operations;
 use relget_core::paths::Paths;
+use relget_core::source::github::parse_app_ref;
 
 use crate::ui::set_accessible_name;
 use crate::ui::window::App;
@@ -24,6 +25,11 @@ pub fn show(app: &Rc<App>) {
     source.set_tooltip_text(Some("Use owner/repo or github:owner/repo"));
     set_accessible_name(&source, "GitHub repository");
 
+    let tag = adw::EntryRow::new();
+    tag.set_title("Release Tag");
+    tag.set_tooltip_text(Some("Optional exact tag, for example auth-v4"));
+    set_accessible_name(&tag, "Release tag");
+
     let asset = adw::EntryRow::new();
     asset.set_title("Asset Override");
     set_accessible_name(&asset, "Asset override");
@@ -33,6 +39,7 @@ pub fn show(app: &Rc<App>) {
     set_accessible_name(&prerelease, "Allow prereleases");
 
     group.add(&source);
+    group.add(&tag);
     group.add(&asset);
     group.add(&prerelease);
     page.add(&group);
@@ -111,13 +118,16 @@ pub fn show(app: &Rc<App>) {
         let banner = banner.clone();
         let source_row = source.clone();
         let source = source.clone();
+        let tag_row = tag.clone();
         let asset = asset.clone();
         let prerelease = prerelease.clone();
         install.connect_clicked(move |_| {
             let source_text = source.text().to_string();
+            let tag_text = tag_row.text().trim().to_owned();
             let asset_text = asset.text().trim().to_owned();
             let policy = SelectionPolicy {
                 prereleases: prerelease.is_active(),
+                tag: (!tag_text.is_empty()).then_some(tag_text),
                 asset_override: (!asset_text.is_empty()).then_some(asset_text),
                 ..SelectionPolicy::default()
             };
@@ -152,13 +162,16 @@ pub fn show(app: &Rc<App>) {
         let banner = banner.clone();
         let source_row = source.clone();
         let source = source.clone();
+        let tag_row = tag.clone();
         let asset = asset.clone();
         let prerelease = prerelease.clone();
         track_only.connect_clicked(move |_| {
             let source_text = source.text().to_string();
+            let tag_text = tag_row.text().trim().to_owned();
             let asset_text = asset.text().trim().to_owned();
             let policy = SelectionPolicy {
                 prereleases: prerelease.is_active(),
+                tag: (!tag_text.is_empty()).then_some(tag_text),
                 asset_override: (!asset_text.is_empty()).then_some(asset_text),
                 ..SelectionPolicy::default()
             };
@@ -195,8 +208,25 @@ pub fn show(app: &Rc<App>) {
 }
 
 fn find_or_add(paths: &Paths, input: &str, policy: SelectionPolicy) -> Result<(TrackedApp, bool)> {
+    let inline_tag = parse_app_ref(input).ok().and_then(|(_, tag)| tag);
+    if let (Some(inline), Some(field)) = (inline_tag.as_deref(), policy.tag.as_deref()) {
+        if inline != field {
+            return Err(RelgetError::Usage(format!(
+                "conflicting release tags `{inline}` and `{field}`"
+            )));
+        }
+    }
+
+    let lookup = if input.contains('#') {
+        input.to_owned()
+    } else if let Some(tag) = policy.tag.as_deref() {
+        format!("{input}#{tag}")
+    } else {
+        input.to_owned()
+    };
+
     let mut operations = Operations::open(paths.clone(), Escalation::Pkexec)?;
-    match operations.find_app(input) {
+    match operations.find_app(&lookup) {
         Ok(app) => Ok((app, false)),
         Err(_) => {
             let app = operations.add_source(input, policy)?;

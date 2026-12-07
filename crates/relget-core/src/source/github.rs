@@ -133,6 +133,88 @@ impl GitHubClient {
             not_modified: false,
         })
     }
+
+    /// Fetch one exact release tag.
+    pub fn fetch_release_by_tag(
+        &self,
+        source: &SourceConfig,
+        tag: &str,
+        etag: Option<&str>,
+    ) -> Result<FetchedReleases> {
+        let (owner, repo) = match source {
+            SourceConfig::GitHub { owner, repo } => (owner, repo),
+        };
+
+        let base = format!("{}/repos/{owner}/{repo}/releases/tags", self.base_url);
+        let mut url = reqwest::Url::parse(&base)
+            .map_err(|error| RelgetError::Resolution(format!("invalid GitHub URL: {error}")))?;
+        url.path_segments_mut()
+            .map_err(|_| RelgetError::Resolution("invalid GitHub base URL".into()))?
+            .push(tag);
+        let url = url.to_string();
+
+        let mut request = self
+            .http
+            .get(&url)
+            .header(ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", API_VERSION);
+
+        if let Some(token) = &self.token {
+            request = request.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if let Some(etag) = etag {
+            request = request.header(IF_NONE_MATCH, etag);
+        }
+
+        let response = request
+            .send()
+            .map_err(|error| RelgetError::Resolution(format!("GitHub request failed: {error}")))?;
+
+        let status = response.status();
+        if status == StatusCode::NOT_MODIFIED {
+            return Ok(FetchedReleases {
+                releases: Vec::new(),
+                etag: etag.map(str::to_owned),
+                not_modified: true,
+            });
+        }
+
+        let response_etag = header_string(&response, "etag");
+        let remaining = header_string(&response, "x-ratelimit-remaining")
+            .and_then(|value| value.parse::<u64>().ok());
+        let body = response.text().map_err(|error| {
+            RelgetError::Resolution(format!("cannot read GitHub response: {error}"))
+        })?;
+
+        if matches!(
+            status,
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ) && (remaining == Some(0) || body.to_ascii_lowercase().contains("rate limit"))
+        {
+            return Err(RelgetError::RateLimited(
+                "GitHub rejected the request; set GITHUB_TOKEN or wait before retrying".into(),
+            ));
+        }
+
+        if status == StatusCode::NOT_FOUND {
+            return Err(RelgetError::Resolution(format!(
+                "release tag `{tag}` was not found for {owner}/{repo}"
+            )));
+        }
+
+        if !status.is_success() {
+            return Err(RelgetError::Resolution(format!(
+                "GitHub returned HTTP {status} for {owner}/{repo} tag `{tag}`: {}",
+                first_line(&body)
+            )));
+        }
+
+        Ok(FetchedReleases {
+            releases: vec![parse_release(&body)?],
+            etag: response_etag,
+            not_modified: false,
+        })
+    }
 }
 
 /// Parse a GitHub repository reference (`owner/repo`, `github:owner/repo`,
@@ -169,6 +251,32 @@ pub fn parse_repo_ref(input: &str) -> Result<SourceConfig> {
     Ok(SourceConfig::github(owner.trim(), repo))
 }
 
+/// Parse a repository reference with an optional `#tag` suffix.
+pub fn parse_app_ref(input: &str) -> Result<(SourceConfig, Option<String>)> {
+    let input = input.trim();
+    let (repo, tag) = match input.split_once('#') {
+        Some((repo, tag)) => (repo, Some(tag.trim())),
+        None => (input, None),
+    };
+
+    let tag = match tag {
+        Some("") => {
+            return Err(RelgetError::Usage(
+                "release tag after `#` must not be empty".into(),
+            ))
+        }
+        Some(tag) if tag.chars().any(char::is_whitespace) => {
+            return Err(RelgetError::Usage(format!(
+                "release tag must not contain whitespace: `{tag}`"
+            )))
+        }
+        Some(tag) => Some(tag.to_owned()),
+        None => None,
+    };
+
+    Ok((parse_repo_ref(repo)?, tag))
+}
+
 /// Parse and normalize a GitHub releases JSON body. Drafts are dropped.
 pub fn parse_releases(body: &str) -> Result<Vec<Release>> {
     let raw: Vec<GhRelease> = serde_json::from_str(body)?;
@@ -177,6 +285,12 @@ pub fn parse_releases(body: &str) -> Result<Vec<Release>> {
         .filter(|release| !release.draft)
         .map(Release::from)
         .collect())
+}
+
+/// Parse one GitHub release object, keeping drafts for selection to reject.
+pub fn parse_release(body: &str) -> Result<Release> {
+    let raw: GhRelease = serde_json::from_str(body)?;
+    Ok(Release::from(raw))
 }
 
 /// In-memory cache for one repository's releases.
@@ -294,6 +408,41 @@ mod tests {
     }
 
     #[test]
+    fn parses_tagged_app_references() {
+        assert_eq!(
+            parse_app_ref("owner/repo#auth-v4").unwrap(),
+            (
+                SourceConfig::github("owner", "repo"),
+                Some("auth-v4".into())
+            )
+        );
+        assert_eq!(
+            parse_app_ref("github:owner/repo#feature/auth").unwrap(),
+            (
+                SourceConfig::github("owner", "repo"),
+                Some("feature/auth".into())
+            )
+        );
+        assert_eq!(
+            parse_app_ref("https://github.com/owner/repo#auth-v4").unwrap(),
+            (
+                SourceConfig::github("owner", "repo"),
+                Some("auth-v4".into())
+            )
+        );
+        assert_eq!(
+            parse_app_ref("owner/repo").unwrap(),
+            (SourceConfig::github("owner", "repo"), None)
+        );
+    }
+
+    #[test]
+    fn rejects_empty_or_whitespace_tags() {
+        assert!(parse_app_ref("owner/repo#").is_err());
+        assert!(parse_app_ref("owner/repo#auth v4").is_err());
+    }
+
+    #[test]
     fn normalizes_releases_and_drops_drafts() {
         let releases = parse_releases(FIXTURE).unwrap();
 
@@ -404,6 +553,77 @@ mod tests {
         let error = client.fetch_releases(&source(), None).unwrap_err();
 
         assert!(matches!(error, RelgetError::Resolution(_)));
+    }
+
+    #[test]
+    fn fetches_one_exact_tag() {
+        let body = r#"{
+            "tag_name": "auth-v4",
+            "name": "Auth v4",
+            "draft": false,
+            "prerelease": false,
+            "assets": []
+        }"#;
+        let server = MockServer::start(vec![MockResponse::ok(body).with_header("etag", "\"tag\"")]);
+        let client = GitHubClient::with_base_url(server.url(), None).unwrap();
+
+        let fetched = client
+            .fetch_release_by_tag(&source(), "auth-v4", None)
+            .unwrap();
+
+        assert_eq!(fetched.releases.len(), 1);
+        assert_eq!(fetched.releases[0].tag, "auth-v4");
+        assert_eq!(fetched.etag.as_deref(), Some("\"tag\""));
+        assert!(server.requests()[0]
+            .to_ascii_lowercase()
+            .contains("get /repos/owner/repo/releases/tags/auth-v4"));
+    }
+
+    #[test]
+    fn encodes_slashes_in_tag_paths() {
+        let server = MockServer::start(vec![MockResponse::ok(
+            r#"{"tag_name":"feature/auth","draft":false,"prerelease":false,"assets":[]}"#,
+        )]);
+        let client = GitHubClient::with_base_url(server.url(), None).unwrap();
+
+        client
+            .fetch_release_by_tag(&source(), "feature/auth", None)
+            .unwrap();
+
+        let request = server.requests()[0].to_ascii_lowercase();
+        assert!(
+            request.contains("/releases/tags/feature%2fauth"),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn missing_tag_is_a_precise_resolution_error() {
+        let server = MockServer::start(vec![MockResponse::status(404, "not found")]);
+        let client = GitHubClient::with_base_url(server.url(), None).unwrap();
+
+        let error = client
+            .fetch_release_by_tag(&source(), "auth-v4", None)
+            .unwrap_err();
+
+        assert!(matches!(error, RelgetError::Resolution(_)));
+        assert!(error.to_string().contains("auth-v4"));
+    }
+
+    #[test]
+    fn tagged_not_modified_reuses_the_etag() {
+        let server = MockServer::start(vec![MockResponse::not_modified()]);
+        let client = GitHubClient::with_base_url(server.url(), None).unwrap();
+
+        let fetched = client
+            .fetch_release_by_tag(&source(), "auth-v4", Some("\"old\""))
+            .unwrap();
+
+        assert!(fetched.not_modified);
+        assert_eq!(fetched.etag.as_deref(), Some("\"old\""));
+        assert!(server.requests()[0]
+            .to_ascii_lowercase()
+            .contains("if-none-match: \"old\""));
     }
 
     // -- minimal local HTTP server used by the tests above -----------------

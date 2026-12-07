@@ -9,6 +9,25 @@ pub fn select_release<'a>(
     releases: &'a [Release],
     policy: &SelectionPolicy,
 ) -> Result<&'a Release> {
+    if let Some(tag) = policy.tag.as_deref() {
+        let release = releases
+            .iter()
+            .find(|release| release.tag == tag)
+            .ok_or_else(|| RelgetError::Resolution(format!("release tag `{tag}` was not found")))?;
+
+        if !release.is_selectable() {
+            return Err(RelgetError::Resolution(format!(
+                "release tag `{tag}` is a draft and cannot be selected"
+            )));
+        }
+        if !policy.prereleases && release.prerelease {
+            return Err(RelgetError::Resolution(format!(
+                "release tag `{tag}` is a prerelease; enable prereleases to use it"
+            )));
+        }
+        return Ok(release);
+    }
+
     let mut candidates: Vec<&Release> = releases
         .iter()
         .filter(|release| release.is_selectable())
@@ -80,5 +99,70 @@ mod tests {
 
         let error = select_release(&releases, &SelectionPolicy::default()).unwrap_err();
         assert!(matches!(error, RelgetError::Resolution(_)));
+    }
+
+    #[test]
+    fn exact_tag_is_selected() {
+        let releases = releases();
+        let policy = SelectionPolicy {
+            tag: Some("v2.1.0".into()),
+            ..SelectionPolicy::default()
+        };
+
+        let selected = select_release(&releases, &policy).unwrap();
+        assert_eq!(selected.tag, "v2.1.0");
+    }
+
+    #[test]
+    fn missing_tag_is_an_error() {
+        let releases = releases();
+        let policy = SelectionPolicy {
+            tag: Some("auth-v4".into()),
+            ..SelectionPolicy::default()
+        };
+
+        let error = select_release(&releases, &policy).unwrap_err();
+        assert!(matches!(error, RelgetError::Resolution(_)));
+        assert!(error.to_string().contains("auth-v4"));
+    }
+
+    #[test]
+    fn tagged_prerelease_requires_opt_in() {
+        let releases = releases();
+        let policy = SelectionPolicy {
+            tag: Some("v2.2.0-rc1".into()),
+            ..SelectionPolicy::default()
+        };
+
+        let error = select_release(&releases, &policy).unwrap_err();
+        assert!(error.to_string().contains("prerelease"));
+
+        let policy = SelectionPolicy {
+            prereleases: true,
+            ..policy
+        };
+        assert_eq!(
+            select_release(&releases, &policy).unwrap().tag,
+            "v2.2.0-rc1"
+        );
+    }
+
+    #[test]
+    fn tagged_draft_is_rejected() {
+        let releases = vec![Release {
+            tag: "auth-v4".into(),
+            name: None,
+            published_at: None,
+            draft: true,
+            prerelease: false,
+            assets: Vec::new(),
+        }];
+        let policy = SelectionPolicy {
+            tag: Some("auth-v4".into()),
+            ..SelectionPolicy::default()
+        };
+
+        let error = select_release(&releases, &policy).unwrap_err();
+        assert!(error.to_string().contains("draft"));
     }
 }

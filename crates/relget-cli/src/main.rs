@@ -12,6 +12,7 @@ use relget_core::error::{RelgetError, Result};
 use relget_core::operations::Operations;
 use relget_core::paths::Paths;
 use relget_core::progress::{NoProgress, Progress};
+use relget_core::source::github::parse_app_ref;
 use relget_core::version::UpdateStatus;
 
 #[derive(Parser)]
@@ -29,11 +30,14 @@ struct Cli {
 enum CliCommand {
     /// Track a GitHub repository
     Add {
-        /// GitHub repository (`owner/repo`, `github:owner/repo`, or a github.com URL)
+        /// GitHub repository (`owner/repo`, `github:owner/repo`, a github.com URL, or `owner/repo#tag`)
         source: String,
         /// Regex matching exactly one asset name
         #[arg(long)]
         asset: Option<String>,
+        /// Exact release tag (quote targets containing `#`)
+        #[arg(long)]
+        tag: Option<String>,
         /// Allow prerelease versions
         #[arg(long)]
         prerelease: bool,
@@ -42,11 +46,14 @@ enum CliCommand {
     },
     /// Add a source if needed, then install or upgrade it
     Install {
-        /// GitHub repository or an already-tracked app
+        /// GitHub repository or an already-tracked app (`owner/repo#tag` must be quoted)
         target: String,
         /// Regex matching exactly one asset (only when adding a new source)
         #[arg(long)]
         asset: Option<String>,
+        /// Exact release tag (only when adding a new source)
+        #[arg(long)]
+        tag: Option<String>,
         /// Allow prerelease versions (only when adding a new source)
         #[arg(long)]
         prerelease: bool,
@@ -145,16 +152,18 @@ fn dispatch(operations: &mut Operations, command: CliCommand) -> Result<()> {
         CliCommand::Add {
             source,
             asset,
+            tag,
             prerelease,
             json: as_json,
-        } => add(operations, &source, asset, prerelease, as_json),
+        } => add(operations, &source, asset, tag, prerelease, as_json),
         CliCommand::Install {
             target,
             asset,
+            tag,
             prerelease,
             yes,
             json: as_json,
-        } => install(operations, &target, asset, prerelease, yes, as_json),
+        } => install(operations, &target, asset, tag, prerelease, yes, as_json),
         CliCommand::List { json: as_json } => list(operations, as_json),
         CliCommand::Resolve { app, json: as_json } => resolve(operations, &app, as_json),
         CliCommand::Check { app, json: as_json } => check(operations, app.as_deref(), as_json),
@@ -203,11 +212,13 @@ fn add(
     operations: &mut Operations,
     input: &str,
     asset_override: Option<String>,
+    tag: Option<String>,
     prereleases: bool,
     as_json: bool,
 ) -> Result<()> {
     let policy = SelectionPolicy {
         prereleases,
+        tag,
         asset_override,
         ..SelectionPolicy::default()
     };
@@ -217,8 +228,8 @@ fn add(
         print_json(&json!({ "id": app.id, "tracked": true }))
     } else {
         println!("tracked {}", app.id);
-        println!("next: relget resolve {}", app.id);
-        println!("      relget install {}", app.id);
+        println!("next: relget resolve '{}'", app.id);
+        println!("      relget install '{}'", app.id);
         Ok(())
     }
 }
@@ -545,11 +556,31 @@ fn install(
     operations: &mut Operations,
     target: &str,
     asset_override: Option<String>,
+    tag: Option<String>,
     prereleases: bool,
     yes: bool,
     as_json: bool,
 ) -> Result<()> {
-    let (app, created) = match operations.find_app(target) {
+    if let (Some(inline), Some(flag)) = (
+        parse_app_ref(target).ok().and_then(|(_, tag)| tag),
+        tag.as_deref(),
+    ) {
+        if inline != flag {
+            return Err(RelgetError::Usage(format!(
+                "conflicting release tags `{inline}` and `{flag}`"
+            )));
+        }
+    }
+
+    let lookup = if target.contains('#') {
+        target.to_owned()
+    } else if let Some(tag) = tag.as_deref() {
+        format!("{target}#{tag}")
+    } else {
+        target.to_owned()
+    };
+
+    let (app, created) = match operations.find_app(&lookup) {
         Ok(app) => {
             if asset_override.is_some() || prereleases {
                 eprintln!(
@@ -562,6 +593,7 @@ fn install(
         Err(_) => {
             let policy = SelectionPolicy {
                 prereleases,
+                tag,
                 asset_override,
                 ..SelectionPolicy::default()
             };

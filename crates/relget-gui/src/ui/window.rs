@@ -152,6 +152,7 @@ pub fn build_ui(app: &adw::Application) {
     overview.set_title("Overview");
     overview.add(&detail_rows.status);
     overview.add(&detail_rows.source);
+    overview.add(&detail_rows.tag);
     overview.add(&detail_rows.package);
     overview.add(&detail_rows.upstream);
     overview.add(&detail_rows.installed);
@@ -434,6 +435,7 @@ impl Actions {
 struct DetailRows {
     status: adw::ActionRow,
     source: adw::ActionRow,
+    tag: adw::ActionRow,
     package: adw::ActionRow,
     upstream: adw::ActionRow,
     installed: adw::ActionRow,
@@ -446,6 +448,7 @@ impl DetailRows {
         Self {
             status: field_row("Status"),
             source: field_row("Source"),
+            tag: field_row("Release Tag"),
             package: field_row("Package"),
             upstream: field_row("Upstream Version"),
             installed: field_row("Installed Version"),
@@ -558,11 +561,7 @@ impl App {
         let Some(snapshot) = self.selected_snapshot() else {
             return;
         };
-        let text = format!(
-            "{}:{}",
-            snapshot.app.source.kind(),
-            snapshot.app.source.slug()
-        );
+        let text = snapshot.app.id.clone();
         if let Some(display) = gtk::gdk::Display::default() {
             display.clipboard().set_text(&text);
             self.toast("Source copied");
@@ -574,7 +573,6 @@ impl App {
             return;
         }
         self.start_checking();
-        self.toast("Checking applications…");
         events::spawn_check(self.paths.clone(), self.sender.clone(), None);
     }
 
@@ -586,7 +584,6 @@ impl App {
             return;
         }
         self.start_checking();
-        self.toast(&format!("Checking {id}…"));
         events::spawn_check(self.paths.clone(), self.sender.clone(), Some(id));
     }
 
@@ -885,14 +882,14 @@ impl App {
             );
 
             let row = adw::ActionRow::builder()
-                .title(snapshot.app.source.slug())
+                .title(snapshot.app.display_name())
                 .subtitle(&subtitle)
                 .build();
             row.set_activatable(true);
             row.set_subtitle_lines(1);
 
             self.list.append(&row);
-            set_accessible_name(&row, &snapshot.app.source.slug());
+            set_accessible_name(&row, &snapshot.app.display_name());
             set_accessible_description(&row, &snapshot.app.id);
 
             let search_text = format!(
@@ -1024,6 +1021,9 @@ impl App {
             snapshot.app.source.kind(),
             snapshot.app.source.slug()
         ));
+        self.detail_rows
+            .tag
+            .set_subtitle(value_or(snapshot.app.policy.tag.as_deref(), "none"));
         self.detail_rows
             .package
             .set_subtitle(value_or(snapshot.app.package_name.as_deref(), "unknown"));

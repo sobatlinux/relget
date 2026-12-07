@@ -9,10 +9,10 @@ use crate::domain::{
 use crate::error::{RelgetError, Result};
 use crate::util::now_rfc3339;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const APP_COLUMNS: &str = "id, source_config, asset_override, prereleases, selection_strategy, \
-     package_name, installed_evr, upstream_version, last_checked_at, etag, candidate_evr";
+     package_name, installed_evr, upstream_version, last_checked_at, etag, candidate_evr, tag";
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS apps (
@@ -114,9 +114,21 @@ impl State {
 
         if version < 2 {
             self.migrate_v2()?;
-            self.conn
-                .pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            version = 2;
         }
+
+        if version < 3 {
+            self.migrate_v3()?;
+            version = 3;
+        }
+
+        if version != SCHEMA_VERSION {
+            return Err(RelgetError::State(format!(
+                "unsupported database schema version {version}"
+            )));
+        }
+        self.conn
+            .pragma_update(None, "user_version", SCHEMA_VERSION)?;
 
         Ok(())
     }
@@ -127,6 +139,14 @@ impl State {
                 .execute("ALTER TABLE apps ADD COLUMN candidate_evr TEXT", [])?;
         }
         self.conn.execute_batch(SCHEMA_V2)?;
+        Ok(())
+    }
+
+    fn migrate_v3(&mut self) -> Result<()> {
+        if !self.column_exists("apps", "tag")? {
+            self.conn
+                .execute("ALTER TABLE apps ADD COLUMN tag TEXT", [])?;
+        }
         Ok(())
     }
 
@@ -175,8 +195,8 @@ impl State {
             "INSERT INTO apps (
                 id, source_kind, source_config, asset_override, prereleases,
                 selection_strategy, package_name, installed_evr, upstream_version,
-                last_checked_at, etag, candidate_evr, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+                last_checked_at, etag, candidate_evr, tag, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
             params![
                 app.id,
                 app.source.kind(),
@@ -190,6 +210,7 @@ impl State {
                 app.last_checked_at.as_deref(),
                 app.etag.as_deref(),
                 app.candidate_evr.as_deref(),
+                app.policy.tag.as_deref(),
                 now,
             ],
         )?;
@@ -208,12 +229,17 @@ impl State {
         }
     }
 
-    pub fn find_app_by_source(&self, source: &SourceConfig) -> Result<Option<TrackedApp>> {
-        let sql =
-            format!("SELECT {APP_COLUMNS} FROM apps WHERE source_kind = ?1 AND source_config = ?2");
+    pub fn find_app_by_source_and_tag(
+        &self,
+        source: &SourceConfig,
+        tag: Option<&str>,
+    ) -> Result<Option<TrackedApp>> {
+        let sql = format!(
+            "SELECT {APP_COLUMNS} FROM apps WHERE source_kind = ?1 AND source_config = ?2 AND tag IS ?3"
+        );
         let serialized = serde_json::to_string(source)?;
         let mut statement = self.conn.prepare(&sql)?;
-        let mut rows = statement.query(params![source.kind(), serialized])?;
+        let mut rows = statement.query(params![source.kind(), serialized, tag])?;
 
         match rows.next()? {
             Some(row) => Ok(Some(app_from_row(row)?)),
@@ -243,7 +269,7 @@ impl State {
                 source_kind = ?2, source_config = ?3, asset_override = ?4,
                 prereleases = ?5, selection_strategy = ?6, package_name = ?7,
                 installed_evr = ?8, upstream_version = ?9, last_checked_at = ?10,
-                etag = ?11, candidate_evr = ?12, updated_at = ?13
+                etag = ?11, candidate_evr = ?12, tag = ?13, updated_at = ?14
              WHERE id = ?1",
             params![
                 app.id,
@@ -258,6 +284,7 @@ impl State {
                 app.last_checked_at.as_deref(),
                 app.etag.as_deref(),
                 app.candidate_evr.as_deref(),
+                app.policy.tag.as_deref(),
                 now,
             ],
         )?;
@@ -509,12 +536,14 @@ fn app_from_row(row: &rusqlite::Row<'_>) -> Result<TrackedApp> {
     let asset_override: Option<String> = row.get(2)?;
     let prereleases: i64 = row.get(3)?;
     let strategy: String = row.get(4)?;
+    let tag: Option<String> = row.get(11)?;
 
     Ok(TrackedApp {
         id,
         source,
         policy: SelectionPolicy {
             prereleases: prereleases != 0,
+            tag,
             asset_override,
             strategy: strategy_from_name(&strategy)?,
         },
@@ -569,7 +598,7 @@ mod tests {
 
         {
             let state = State::open(&path).unwrap();
-            assert_eq!(state.schema_version().unwrap(), 2);
+            assert_eq!(state.schema_version().unwrap(), 3);
             assert_eq!(state.app_count().unwrap(), 0);
             for table in ["apps", "releases", "installs", "asset_metadata"] {
                 assert!(state.table_exists(table).unwrap(), "missing {table}");
@@ -578,12 +607,12 @@ mod tests {
         }
 
         let state = State::open(&path).unwrap();
-        assert_eq!(state.schema_version().unwrap(), 2);
+        assert_eq!(state.schema_version().unwrap(), 3);
         assert_eq!(state.app_count().unwrap(), 0);
     }
 
     #[test]
-    fn migrates_a_v1_database_to_v2() {
+    fn migrates_a_v1_database_to_current_schema() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("relget.db");
 
@@ -594,9 +623,30 @@ mod tests {
         }
 
         let state = State::open(&path).unwrap();
-        assert_eq!(state.schema_version().unwrap(), 2);
+        assert_eq!(state.schema_version().unwrap(), 3);
         assert!(state.column_exists("apps", "candidate_evr").unwrap());
+        assert!(state.column_exists("apps", "tag").unwrap());
         assert!(state.table_exists("asset_metadata").unwrap());
+    }
+
+    #[test]
+    fn migrates_a_v2_database_to_v3() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("relget.db");
+
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(SCHEMA_V1).unwrap();
+            connection
+                .execute("ALTER TABLE apps ADD COLUMN candidate_evr TEXT", [])
+                .unwrap();
+            connection.execute_batch(SCHEMA_V2).unwrap();
+            connection.pragma_update(None, "user_version", 2).unwrap();
+        }
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.schema_version().unwrap(), 3);
+        assert!(state.column_exists("apps", "tag").unwrap());
     }
 
     #[test]
@@ -636,12 +686,43 @@ mod tests {
         state.insert_app(&app()).unwrap();
 
         let found = state
-            .find_app_by_source(&SourceConfig::github("owner", "repo"))
+            .find_app_by_source_and_tag(&SourceConfig::github("owner", "repo"), None)
             .unwrap();
         assert_eq!(found.map(|app| app.id), Some("github:owner/repo".into()));
 
         assert!(state
-            .find_app_by_source(&SourceConfig::github("other", "repo"))
+            .find_app_by_source_and_tag(&SourceConfig::github("other", "repo"), None)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn distinguishes_tags_from_the_same_source() {
+        let mut state = State::open_in_memory().unwrap();
+        state.insert_app(&app()).unwrap();
+
+        let mut tagged = app();
+        tagged.id = "github:owner/repo#auth-v4".into();
+        tagged.policy.tag = Some("auth-v4".into());
+        state.insert_app(&tagged).unwrap();
+
+        let source = SourceConfig::github("owner", "repo");
+        assert_eq!(
+            state
+                .find_app_by_source_and_tag(&source, None)
+                .unwrap()
+                .map(|app| app.id),
+            Some("github:owner/repo".into())
+        );
+        assert_eq!(
+            state
+                .find_app_by_source_and_tag(&source, Some("auth-v4"))
+                .unwrap()
+                .map(|app| app.id),
+            Some("github:owner/repo#auth-v4".into())
+        );
+        assert!(state
+            .find_app_by_source_and_tag(&source, Some("photos-v1"))
             .unwrap()
             .is_none());
     }
@@ -652,11 +733,13 @@ mod tests {
         let mut app = app();
         app.policy.prereleases = true;
         app.policy.asset_override = Some("x86_64".into());
+        app.policy.tag = Some("auth-v4".into());
         state.insert_app(&app).unwrap();
 
         let loaded = state.get_app(&app.id).unwrap().unwrap();
         assert!(loaded.policy.prereleases);
         assert_eq!(loaded.policy.asset_override.as_deref(), Some("x86_64"));
+        assert_eq!(loaded.policy.tag.as_deref(), Some("auth-v4"));
     }
 
     #[test]

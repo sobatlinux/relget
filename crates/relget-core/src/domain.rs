@@ -47,6 +47,9 @@ pub struct SelectionPolicy {
     /// Whether prerelease versions may be selected.
     #[serde(default)]
     pub prereleases: bool,
+    /// Optional exact release tag to track.
+    #[serde(default)]
+    pub tag: Option<String>,
     /// Optional regex that must match exactly one asset.
     #[serde(default)]
     pub asset_override: Option<String>,
@@ -182,6 +185,16 @@ pub struct TrackedApp {
     /// HTTP validator stored for conditional requests.
     #[serde(default)]
     pub etag: Option<String>,
+}
+
+impl TrackedApp {
+    /// `owner/repo` plus `#tag` when a tag is configured.
+    pub fn display_name(&self) -> String {
+        match self.policy.tag.as_deref() {
+            Some(tag) => format!("{}#{tag}", self.source.slug()),
+            None => self.source.slug(),
+        }
+    }
 }
 
 #[cfg(test)]

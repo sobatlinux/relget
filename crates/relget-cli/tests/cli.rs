@@ -83,6 +83,32 @@ fn host_arch() -> String {
     }
 }
 
+fn tagged_release_fixture(tag: &str, base_url: &str) -> String {
+    let arch = host_arch();
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    format!(
+        r#"{{
+    "tag_name": "{tag}",
+    "name": "{version}",
+    "published_at": "2026-05-01T00:00:00Z",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {{
+        "name": "tool-{version}-1.{arch}.rpm",
+        "browser_download_url": "{base_url}/tool-{version}-1.{arch}.rpm",
+        "size": 123456,
+        "digest": "sha256:deadbeef"
+      }}
+    ]
+}}"#,
+        tag = tag,
+        version = version,
+        arch = arch,
+        base_url = base_url
+    )
+}
+
 fn releases_fixture(tag: &str, base_url: &str) -> String {
     let arch = host_arch();
     let version = tag.strip_prefix('v').unwrap_or(tag);
@@ -156,6 +182,77 @@ fn seed_app_without_package(env: &TestEnv, id: &str) {
             etag: None,
         })
         .expect("seed app");
+}
+
+#[test]
+fn tagged_apps_are_independent_and_untrackable() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let env = TestEnv::new();
+
+    let output = run(env.command().args(["add", "github:owner/repo#auth-v4"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("github:owner/repo#auth-v4"));
+
+    let output = run(env.command().args(["add", "github:owner/repo#photos-v1"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("github:owner/repo#photos-v1"));
+
+    let output = run(env
+        .command()
+        .args(["add", "owner/repo", "--tag", "photos-v2"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("github:owner/repo#photos-v2"));
+
+    let output = run(env.command().args(["add", "github:owner/repo#auth-v4"]));
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("already tracked"));
+
+    let output = run(env.command().args(["list"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("github:owner/repo#auth-v4"), "{text}");
+    assert!(text.contains("github:owner/repo#photos-v1"), "{text}");
+    assert!(text.contains("github:owner/repo#photos-v2"), "{text}");
+
+    let output = run(env.command().args(["untrack", "github:owner/repo#auth-v4"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let output = run(env.command().args(["list"]));
+    let text = stdout(&output);
+    assert!(!text.contains("github:owner/repo#auth-v4"), "{text}");
+    assert!(text.contains("github:owner/repo#photos-v1"), "{text}");
+}
+
+#[test]
+fn resolves_an_exact_release_tag() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let env = TestEnv::new();
+    let server =
+        MockServer::start_with(|url| vec![Response::ok(tagged_release_fixture("auth-v4", url))]);
+
+    let output = run(env.command().args(["add", "github:owner/repo#auth-v4"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let output = run(env.command().env("RELGET_GITHUB_API", &server.url).args([
+        "resolve",
+        "github:owner/repo#auth-v4",
+        "--json",
+    ]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["release"]["tag"], "auth-v4");
+    assert_eq!(value["app"], "github:owner/repo#auth-v4");
+    let asset = value["asset"]["name"].as_str().unwrap();
+    assert!(asset.starts_with("tool-auth-v4-1."), "{asset}");
 }
 
 #[test]
