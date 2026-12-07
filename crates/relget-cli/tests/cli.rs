@@ -585,7 +585,11 @@ fn upgrade_and_remove_round_trip_with_an_injected_dnf5() {
         .env("RELGET_DNF5_ESCALATE", "0")
         .args(["upgrade", "github:owner/repo", "--yes"]));
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("TRANSACTION"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("TRANSACTION"),
+        "{}",
+        stdout(&output)
+    );
 
     {
         let state = State::open(env.database()).unwrap();
