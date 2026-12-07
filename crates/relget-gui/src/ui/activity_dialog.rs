@@ -114,12 +114,13 @@ impl ActivityDialog {
         spinner.set_valign(gtk::Align::Center);
 
         let step = gtk::Label::new(Some(initial_step));
-        step.set_xalign(0.0);
-        step.set_hexpand(true);
+        step.set_xalign(0.5);
+        step.set_justify(gtk::Justification::Center);
         step.set_wrap(true);
         step.add_css_class("dim-label");
 
         let step_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        step_box.set_halign(gtk::Align::Center);
         step_box.append(&spinner);
         step_box.append(&step);
 
@@ -326,7 +327,7 @@ impl ActivityDialog {
         self.step.set_text("Ready to install");
         self.progress.set_visible(true);
         self.progress.set_fraction(1.0);
-        self.progress.set_text(Some("Ready to install"));
+        self.progress.set_text(Some("100%"));
         self.spinner.stop();
         self.spinner.set_visible(false);
 

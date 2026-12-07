@@ -21,6 +21,7 @@
 
 - [x] 4.1 Update the WayDriver E2E to cover Track Only, direct Install from the add dialog, Stop Tracking, invalid/duplicate Track Only errors, and the existing warning/narrow flows; verify the full run passes with screenshots.
 - [x] 4.2 Update the README GUI section for Install/Track Only/Stop Tracking and verify the documented shortcuts and commands still match the UI.
+- [x] 4.4 Center the install step label and spinner above the progress bar so preparing, downloading, and ready states share the same horizontal alignment; verify with prepare/execute screenshots.
 - [x] 4.3 Run formatting, clippy, workspace tests, the E2E, `openspec validate "add-one-step-install" --strict`, and the real read-only check; verify all pass.
 
 ## 5. Integration
