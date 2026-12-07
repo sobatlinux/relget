@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>org.sobatlinux.Relget</id>
+  <id>io.github.sobatlinux.Relget</id>
   <name>Relget</name>
   <summary>Track upstream GitHub releases and install Fedora RPMs</summary>
   <metadata_license>MIT</metadata_license>
@@ -16,11 +16,14 @@
       never prompts for or stores a password.
     </p>
   </description>
-  <launchable type="desktop-id">org.sobatlinux.Relget.desktop</launchable>
+  <launchable type="desktop-id">io.github.sobatlinux.Relget.desktop</launchable>
   <url type="homepage">https://github.com/sobatlinux/relget</url>
-  <developer_name>SobatLinux</developer_name>
+  <url type="bugtracker">https://github.com/sobatlinux/relget/issues</url>
+  <developer id="io.github.sobatlinux">
+    <name>SobatLinux</name>
+  </developer>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.1.0" date="2026-12-06"/>
+    <release version="0.1.0" date="2026-12-07"/>
   </releases>
 </component>

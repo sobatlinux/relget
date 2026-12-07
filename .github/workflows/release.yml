@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build and validation tools
+        run: >
+          dnf install -y
+          git tar gcc make cargo rust rpm-build dnf5
+          gtk4-devel libadwaita-devel appstream desktop-file-utils
+
+      - name: Check tag, Cargo, and spec versions
+        run: packaging/check-version.sh "${GITHUB_REF_NAME}"
+
+      - name: Build source tarball and RPMs
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          git archive --format=tar.gz --prefix="relget-${version}/" \
+            -o "dist/relget-${version}.tar.gz" HEAD
+          rpmbuild -ba packaging/relget.spec \
+            --define "_sourcedir $PWD/dist" \
+            --define "_rpmdir $PWD/dist" \
+            --define "_srcrpmdir $PWD/dist"
+
+      - name: Validate RPMs
+        run: packaging/validate-rpm.sh
+
+      - name: Write checksums
+        run: |
+          set -euo pipefail
+          cd dist/x86_64
+          sha256sum relget-*.rpm relget-gui-*.rpm > ../SHA256SUMS
+          cat ../SHA256SUMS
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/x86_64/*.rpm
+            dist/SHA256SUMS
+          body: |
+            Unsigned RPMs built for Fedora 45 x86_64.
+
+            Install with:
+
+            ```sh
+            sudo dnf install ./relget-*.rpm ./relget-gui-*.rpm
+            ```
+
+            Verify the downloads with:
+
+            ```sh
+            sha256sum -c SHA256SUMS
+            ```

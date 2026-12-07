@@ -3,6 +3,9 @@
 /crates/relget-gui-tests/target
 **/*.rs.bk
 
+# Release build artifacts
+/dist
+
 # Local relget state
 *.db
 *.db-journal

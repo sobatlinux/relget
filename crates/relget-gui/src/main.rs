@@ -12,7 +12,7 @@ fn main() -> glib::ExitCode {
     glib::set_prgname(Some("relget"));
 
     let app = adw::Application::builder()
-        .application_id("org.sobatlinux.Relget")
+        .application_id("io.github.sobatlinux.Relget")
         .build();
 
     let quit = gio::SimpleAction::new("quit", None);

@@ -23,7 +23,7 @@ pub fn build_menu() -> gio::Menu {
 pub fn show_about(parent: &impl IsA<gtk::Widget>) {
     let dialog = adw::AboutDialog::builder()
         .application_name("Relget")
-        .application_icon("org.sobatlinux.Relget")
+        .application_icon("io.github.sobatlinux.Relget")
         .version(env!("CARGO_PKG_VERSION"))
         .developer_name("SobatLinux")
         .comments("Relget tracks upstream GitHub releases and installs Fedora RPMs.")

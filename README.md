@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="data/org.sobatlinux.Relget.svg" width="96" alt="Relget icon">
+  <img src="data/io.github.sobatlinux.Relget.svg" width="96" alt="Relget icon">
 </p>
 
 <h1 align="center">Relget</h1>
@@ -28,11 +28,36 @@ Not implemented yet: AppImage, Flatpak, `.deb`, PackageKit, other release source
 
 ## Requirements
 
-- **Fedora 41+** (traditional Workstation/Server, not RPM-OSTree/Atomic)
+- **Fedora 45 x86_64** for the published RPMs (traditional Workstation/Server, not RPM-OSTree/Atomic). Source builds may work on other releases, but release artifacts target Fedora 45 x86_64.
 - `dnf5` and `rpm`
 - `sudo` for CLI install/remove, or **polkit** for the GUI — relget never handles a password
 - Network access to GitHub (`GITHUB_TOKEN` is optional but recommended for rate limits)
 - GTK4 and libadwaita development packages to build the GUI: `gtk4-devel libadwaita-devel`
+
+## Install
+
+Prebuilt RPMs are attached to GitHub Releases under `relget-<version>-1.fc45.x86_64.rpm` and `relget-gui-<version>-1.fc45.x86_64.rpm`.
+
+Download both RPMs and `SHA256SUMS` into the same directory, verify the checksums, then install:
+
+```sh
+sha256sum -c SHA256SUMS
+sudo dnf install ./relget-*.rpm ./relget-gui-*.rpm
+```
+
+Install only the CLI:
+
+```sh
+sudo dnf install ./relget-[0-9]*.rpm
+```
+
+Install only the desktop GUI:
+
+```sh
+sudo dnf install ./relget-gui-*.rpm
+```
+
+The RPMs are currently **unsigned**, so `dnf` may report that OpenPGP checks were skipped. Verify `SHA256SUMS` before installing.
 
 ## Build
 
@@ -56,7 +81,7 @@ cargo run -p relget-gui
 The GUI uses the system polkit agent (`pkexec`) for install/remove. While the
 polkit agent prompts, the install dialog shows a waiting-for-authorization
 state. The prompt wording belongs to the system polkit agent, not relget.
-Desktop integration files are in `data/` (`org.sobatlinux.Relget.desktop`,
+Desktop integration files are in `data/` (`io.github.sobatlinux.Relget.desktop`,
 icon, metainfo). Flatpak is not supported.
 
 The window is an adaptive master-detail layout: the application list and
