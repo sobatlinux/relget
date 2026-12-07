@@ -2,9 +2,13 @@
   <img src="data/org.sobatlinux.Relget.svg" width="96" alt="Relget icon">
 </p>
 
-# Relget
+<h1 align="center">Relget</h1>
 
-[![CI](https://github.com/sobatlinux/relget/actions/workflows/ci.yml/badge.svg)](https://github.com/sobatlinux/relget/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/sobatlinux/relget/actions/workflows/ci.yml">
+    <img src="https://github.com/sobatlinux/relget/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
+</p>
 
 Track upstream GitHub releases and install or update the matching **Fedora RPM** through `dnf5`, while letting RPM keep ownership of the package.
 
@@ -219,6 +223,12 @@ sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
 ```
 
 Behavior contracts live in `openspec/specs/`; active and archived change plans live in `openspec/changes/`.
+
+## AI assistance
+
+Relget was developed with assistance from AI coding tools, including code
+generation, review, and documentation. The maintainer reviews and tests every
+change; AI output is not treated as authoritative.
 
 ## License
 
