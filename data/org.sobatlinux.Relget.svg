@@ -1,6 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="24" fill="#3584e4"/>
-  <path d="M64 24v48" stroke="#ffffff" stroke-width="10" stroke-linecap="round"/>
-  <path d="M40 56l24 24 24-24" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="28" y="92" width="72" height="12" rx="6" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>relget</title>
+
+  <!-- release tag peeking out of the box (behind the lid); 2px front profile -->
+  <g transform="translate(94 22) rotate(10)">
+    <path d="M-12 12v-14l12-12 12 12v14a4 4 0 0 1-4 4h-16a4 4 0 0 1-4-4z" fill="#e5a50a" transform="translate(0 2)"/>
+    <path d="M-12 12v-14l12-12 12 12v14a4 4 0 0 1-4 4h-16a4 4 0 0 1-4-4z" fill="#f8e45c"/>
+    <circle cx="0" cy="-4" r="3" fill="#e5a50a"/>
+  </g>
+
+  <!-- box body: darker 4px front profile, flat face; bottom sits on the baseline (y=116) -->
+  <rect x="18" y="50" width="92" height="66" rx="8" fill="#1a5fb4"/>
+  <rect x="18" y="50" width="92" height="62" rx="8" fill="#3584e4"/>
+
+  <!-- download arrow -->
+  <path d="M58 70h12v14h12L64 100 46 84h12z" fill="#fff"/>
+
+  <!-- lid: darker 4px front profile, flat top -->
+  <rect x="10" y="30" width="108" height="30" rx="8" fill="#62a0ea"/>
+  <rect x="10" y="30" width="108" height="26" rx="8" fill="#99c1f1"/>
 </svg>
