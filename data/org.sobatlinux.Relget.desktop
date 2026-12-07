@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=relget
+Name=Relget
 Comment=Track GitHub releases and install Fedora RPMs
 Exec=relget-gui
 Icon=org.sobatlinux.Relget

@@ -12,7 +12,7 @@ pub fn build_menu() -> gio::Menu {
     actions.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
 
     let app = gio::Menu::new();
-    app.append(Some("About relget"), Some("win.about"));
+    app.append(Some("About Relget"), Some("win.about"));
     app.append(Some("Quit"), Some("app.quit"));
 
     menu.append_section(None, &actions);
@@ -22,14 +22,14 @@ pub fn build_menu() -> gio::Menu {
 
 pub fn show_about(parent: &impl IsA<gtk::Widget>) {
     let dialog = adw::AboutDialog::builder()
-        .application_name("relget")
+        .application_name("Relget")
         .application_icon("org.sobatlinux.Relget")
         .version(env!("CARGO_PKG_VERSION"))
-        .developer_name("sobatlinux")
-        .comments("Track upstream GitHub releases and install Fedora RPMs.")
+        .developer_name("SobatLinux")
+        .comments("Relget tracks upstream GitHub releases and installs Fedora RPMs.")
         .website("https://github.com/sobatlinux/relget")
         .issue_url("https://github.com/sobatlinux/relget/issues")
-        .copyright("© 2026 sobatlinux")
+        .copyright("© 2026 SobatLinux")
         .license_type(gtk::License::MitX11)
         .build();
     dialog.present(Some(parent));

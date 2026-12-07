@@ -1,4 +1,8 @@
-# relget
+<p align="center">
+  <img src="data/org.sobatlinux.Relget.svg" width="96" alt="Relget icon">
+</p>
+
+# Relget
 
 [![CI](https://github.com/sobatlinux/relget/actions/workflows/ci.yml/badge.svg)](https://github.com/sobatlinux/relget/actions/workflows/ci.yml)
 
