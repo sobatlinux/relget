@@ -3,8 +3,8 @@ use serde::Serialize;
 use crate::asset::select_asset;
 use crate::dnf::{self, Dnf5, Escalation, InstallOutcome, InstallPlan, RemovalOutcome};
 use crate::domain::{
-    Asset, AssetMetadata, HostProfile, InstallRecord, Release, SelectionPolicy, SourceConfig,
-    TrackedApp,
+    validate_tag_selector, Asset, AssetMetadata, HostProfile, InstallRecord, Release,
+    SelectionPolicy, SourceConfig, TrackedApp,
 };
 use crate::download;
 use crate::error::{RelgetError, Result};
@@ -98,6 +98,9 @@ impl Operations {
         let (source, inline_tag) = parse_app_ref(input)?;
         let mut policy = policy;
         policy.tag = merge_policy_tag(policy.tag.take(), inline_tag)?;
+        if let Some(tag) = policy.tag.as_deref() {
+            validate_tag_selector(tag)?;
+        }
         let _lock = self.lock()?;
 
         if let Some(existing) = self
@@ -396,6 +399,11 @@ impl Operations {
 
     fn fetch_releases(&self, app: &TrackedApp) -> Result<Fetched> {
         let fetched = match app.policy.tag.as_deref() {
+            Some(selector) if selector.ends_with('*') => {
+                let prefix = selector.trim_end_matches('*');
+                self.client
+                    .fetch_release_prefix(&app.source, prefix, app.etag.as_deref())?
+            }
             Some(tag) => self
                 .client
                 .fetch_release_by_tag(&app.source, tag, app.etag.as_deref())?,

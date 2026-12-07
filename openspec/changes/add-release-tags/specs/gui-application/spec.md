@@ -42,15 +42,15 @@ The system SHALL show every tracked application in a selectable list with its so
 - **THEN** the detail view for that application is shown
 
 ### Requirement: Add a source
-The system SHALL provide an Install Application dialog accepting a GitHub source, an optional exact release tag, an optional asset override, and a prerelease option. Install SHALL be the primary and default action; Track Only SHALL be the secondary action. It SHALL report validation and duplicate errors inline and SHALL refresh the list after a successful add.
+The system SHALL provide an Install Application dialog accepting a GitHub source, an optional tag selector (exact, or a prefix ending in `*`), an optional asset override, and a prerelease option. Install SHALL be the primary and default action; Track Only SHALL be the secondary action. It SHALL report validation and duplicate errors inline and SHALL refresh the list after a successful add.
 
 #### Scenario: Valid source added
 - **WHEN** the user submits a valid GitHub source with Install or Track Only
 - **THEN** the app is added and the requested install or tracking action starts
 
 #### Scenario: Tagged source added
-- **WHEN** the user enters a release tag with the source
-- **THEN** the app is tracked as `owner/repo#tag` and uses that exact release
+- **WHEN** the user enters a release tag selector with the source
+- **THEN** the app is tracked as `owner/repo#selector` and uses the exact or newest matching release
 
 #### Scenario: Invalid source rejected
 - **WHEN** the user submits a malformed source
@@ -80,7 +80,7 @@ The system SHALL show for the selected application its source, release tag when 
 - **THEN** the detail view shows each value
 
 #### Scenario: Tagged application details
-- **WHEN** the application has an exact release tag
+- **WHEN** the application has a tag selector
 - **THEN** the detail view shows that tag
 
 #### Scenario: Not installed
@@ -100,7 +100,7 @@ The add dialog SHALL offer Install as the primary action. Install SHALL add the 
 
 #### Scenario: Tagged source installs directly
 - **WHEN** the user enters a source and release tag and chooses Install
-- **THEN** the plan is prepared from that exact tag without a separate check step
+- **THEN** the plan is prepared from that tag selector without a separate check step
 
 #### Scenario: Existing tracked source
 - **WHEN** the user chooses Install for an already-tracked source

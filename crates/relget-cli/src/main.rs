@@ -30,12 +30,12 @@ struct Cli {
 enum CliCommand {
     /// Track a GitHub repository
     Add {
-        /// GitHub repository (`owner/repo`, `github:owner/repo`, a github.com URL, or `owner/repo#tag`)
+        /// GitHub repository (`owner/repo`, `github:owner/repo`, a github.com URL, or `owner/repo#selector`)
         source: String,
         /// Regex matching exactly one asset name
         #[arg(long)]
         asset: Option<String>,
-        /// Exact release tag (quote targets containing `#`)
+        /// Exact tag or a prefix ending in `*` (quote values containing `#` or `*`)
         #[arg(long)]
         tag: Option<String>,
         /// Allow prerelease versions
@@ -46,12 +46,12 @@ enum CliCommand {
     },
     /// Add a source if needed, then install or upgrade it
     Install {
-        /// GitHub repository or an already-tracked app (`owner/repo#tag` must be quoted)
+        /// GitHub repository or an already-tracked app (`owner/repo#selector` must be quoted)
         target: String,
         /// Regex matching exactly one asset (only when adding a new source)
         #[arg(long)]
         asset: Option<String>,
-        /// Exact release tag (only when adding a new source)
+        /// Exact tag or a prefix ending in `*` (only when adding a new source; quote `*`)
         #[arg(long)]
         tag: Option<String>,
         /// Allow prerelease versions (only when adding a new source)

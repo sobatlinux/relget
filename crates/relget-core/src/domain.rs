@@ -47,7 +47,7 @@ pub struct SelectionPolicy {
     /// Whether prerelease versions may be selected.
     #[serde(default)]
     pub prereleases: bool,
-    /// Optional exact release tag to track.
+    /// Optional exact release tag, or a prefix selector ending in `*`.
     #[serde(default)]
     pub tag: Option<String>,
     /// Optional regex that must match exactly one asset.
@@ -55,6 +55,46 @@ pub struct SelectionPolicy {
     pub asset_override: Option<String>,
     #[serde(default)]
     pub strategy: ReleaseStrategy,
+}
+
+impl SelectionPolicy {
+    /// The prefix for a trailing-`*` selector.
+    pub fn tag_prefix(&self) -> Option<&str> {
+        self.tag.as_deref().and_then(|tag| tag.strip_suffix('*'))
+    }
+
+    pub fn is_tag_prefix(&self) -> bool {
+        self.tag_prefix().is_some()
+    }
+}
+
+/// Validate an exact tag or a trailing-`*` prefix selector.
+pub fn validate_tag_selector(selector: &str) -> Result<()> {
+    if selector.is_empty() {
+        return Err(RelgetError::Usage("release tag must not be empty".into()));
+    }
+    if selector.chars().any(char::is_whitespace) {
+        return Err(RelgetError::Usage(format!(
+            "release tag must not contain whitespace: `{selector}`"
+        )));
+    }
+
+    let stars = selector.matches('*').count();
+    if stars == 0 {
+        return Ok(());
+    }
+    if stars > 1 || !selector.ends_with('*') {
+        return Err(RelgetError::Usage(format!(
+            "tag selector `{selector}` may only use a single trailing `*`"
+        )));
+    }
+    if selector.len() == 1 {
+        return Err(RelgetError::Usage(
+            "tag prefix before `*` must not be empty".into(),
+        ));
+    }
+
+    Ok(())
 }
 
 /// A downloadable artifact attached to a release.
@@ -238,6 +278,36 @@ mod tests {
             rpm_ostree: false,
         };
         assert!(profile.is_fedora());
+    }
+
+    #[test]
+    fn validates_exact_and_prefix_tag_selectors() {
+        assert!(validate_tag_selector("auth-v4").is_ok());
+        assert!(validate_tag_selector("auth-v4*").is_ok());
+        assert!(validate_tag_selector("auth-v4.4.27").is_ok());
+
+        assert!(validate_tag_selector("").is_err());
+        assert!(validate_tag_selector("*").is_err());
+        assert!(validate_tag_selector("auth*v4").is_err());
+        assert!(validate_tag_selector("auth**").is_err());
+        assert!(validate_tag_selector("auth v4").is_err());
+    }
+
+    #[test]
+    fn policy_reports_prefix_selectors() {
+        let exact = SelectionPolicy {
+            tag: Some("auth-v4.4.27".into()),
+            ..SelectionPolicy::default()
+        };
+        assert!(!exact.is_tag_prefix());
+        assert_eq!(exact.tag_prefix(), None);
+
+        let prefix = SelectionPolicy {
+            tag: Some("auth-v4*".into()),
+            ..SelectionPolicy::default()
+        };
+        assert!(prefix.is_tag_prefix());
+        assert_eq!(prefix.tag_prefix(), Some("auth-v4"));
     }
 }
 

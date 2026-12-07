@@ -27,7 +27,9 @@ pub fn show(app: &Rc<App>) {
 
     let tag = adw::EntryRow::new();
     tag.set_title("Release Tag");
-    tag.set_tooltip_text(Some("Optional exact tag, for example auth-v4"));
+    tag.set_tooltip_text(Some(
+        "Exact tag, or a prefix ending in * (for example auth-v4*)",
+    ));
     set_accessible_name(&tag, "Release tag");
 
     let asset = adw::EntryRow::new();

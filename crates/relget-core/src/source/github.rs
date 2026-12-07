@@ -3,7 +3,7 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, IF_NONE_MATCH};
 use reqwest::StatusCode;
 use serde::Deserialize;
 
-use crate::domain::{Asset, Release, SourceConfig};
+use crate::domain::{validate_tag_selector, Asset, Release, SourceConfig};
 use crate::error::{RelgetError, Result};
 
 const DEFAULT_BASE_URL: &str = "https://api.github.com";
@@ -68,14 +68,27 @@ impl GitHubClient {
         source: &SourceConfig,
         etag: Option<&str>,
     ) -> Result<FetchedReleases> {
+        self.fetch_releases_page(source, etag, 1, PER_PAGE)
+    }
+
+    fn fetch_releases_page(
+        &self,
+        source: &SourceConfig,
+        etag: Option<&str>,
+        page: u32,
+        per_page: u32,
+    ) -> Result<FetchedReleases> {
         let (owner, repo) = match source {
             SourceConfig::GitHub { owner, repo } => (owner, repo),
         };
 
-        let url = format!(
-            "{}/repos/{owner}/{repo}/releases?per_page={PER_PAGE}",
+        let mut url = format!(
+            "{}/repos/{owner}/{repo}/releases?per_page={per_page}",
             self.base_url
         );
+        if page > 1 {
+            url.push_str(&format!("&page={page}"));
+        }
 
         let mut request = self
             .http
@@ -122,7 +135,7 @@ impl GitHubClient {
 
         if !status.is_success() {
             return Err(RelgetError::Resolution(format!(
-                "GitHub returned HTTP {status} for {owner}/{repo}: {}",
+                "GitHub returned HTTP {status} for {owner}/{repo} page {page}: {}",
                 first_line(&body)
             )));
         }
@@ -215,6 +228,75 @@ impl GitHubClient {
             not_modified: false,
         })
     }
+
+    /// Fetch releases whose tag starts with `prefix`, scanning bounded pages.
+    pub fn fetch_release_prefix(
+        &self,
+        source: &SourceConfig,
+        prefix: &str,
+        etag: Option<&str>,
+    ) -> Result<FetchedReleases> {
+        const TAG_PAGE_SIZE: u32 = 100;
+        const MAX_PAGES: u32 = 10;
+
+        let first = self.fetch_releases_page(source, etag, 1, TAG_PAGE_SIZE)?;
+        let FetchedReleases {
+            releases,
+            etag: page_etag,
+            not_modified,
+        } = first;
+
+        if not_modified {
+            return Ok(FetchedReleases {
+                releases: Vec::new(),
+                etag: page_etag,
+                not_modified: true,
+            });
+        }
+
+        let mut matches: Vec<Release> = releases
+            .into_iter()
+            .filter(|release| release.tag.starts_with(prefix))
+            .collect();
+
+        // Keep scanning while the matches are only prereleases/drafts so an
+        // older stable release can still satisfy a non-prerelease policy.
+        if !has_stable_release(&matches) {
+            for page in 2..=MAX_PAGES {
+                let fetched = self.fetch_releases_page(source, None, page, TAG_PAGE_SIZE)?;
+                matches.extend(
+                    fetched
+                        .releases
+                        .into_iter()
+                        .filter(|release| release.tag.starts_with(prefix)),
+                );
+                if has_stable_release(&matches) {
+                    break;
+                }
+            }
+        }
+
+        if matches.is_empty() {
+            let (owner, repo) = match source {
+                SourceConfig::GitHub { owner, repo } => (owner, repo),
+            };
+            return Err(RelgetError::Resolution(format!(
+                "no release tag matches selector `{prefix}*` for {owner}/{repo}"
+            )));
+        }
+
+        Ok(FetchedReleases {
+            releases: matches,
+            etag: page_etag,
+            not_modified: false,
+        })
+    }
+}
+
+fn has_stable_release(releases: &[Release]) -> bool {
+    releases
+        .iter()
+        .any(|release| release.is_selectable() && !release.prerelease)
 }
 
 /// Parse a GitHub repository reference (`owner/repo`, `github:owner/repo`,
@@ -260,17 +342,10 @@ pub fn parse_app_ref(input: &str) -> Result<(SourceConfig, Option<String>)> {
     };
 
     let tag = match tag {
-        Some("") => {
-            return Err(RelgetError::Usage(
-                "release tag after `#` must not be empty".into(),
-            ))
+        Some(tag) => {
+            validate_tag_selector(tag)?;
+            Some(tag.to_owned())
         }
-        Some(tag) if tag.chars().any(char::is_whitespace) => {
-            return Err(RelgetError::Usage(format!(
-                "release tag must not contain whitespace: `{tag}`"
-            )))
-        }
-        Some(tag) => Some(tag.to_owned()),
         None => None,
     };
 
@@ -424,6 +499,13 @@ mod tests {
             )
         );
         assert_eq!(
+            parse_app_ref("owner/repo#auth-v4*").unwrap(),
+            (
+                SourceConfig::github("owner", "repo"),
+                Some("auth-v4*".into())
+            )
+        );
+        assert_eq!(
             parse_app_ref("https://github.com/owner/repo#auth-v4").unwrap(),
             (
                 SourceConfig::github("owner", "repo"),
@@ -437,9 +519,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_or_whitespace_tags() {
+    fn rejects_empty_or_invalid_tags() {
         assert!(parse_app_ref("owner/repo#").is_err());
         assert!(parse_app_ref("owner/repo#auth v4").is_err());
+        assert!(parse_app_ref("owner/repo#*").is_err());
+        assert!(parse_app_ref("owner/repo#auth*v4").is_err());
+        assert!(parse_app_ref("owner/repo#auth**").is_err());
     }
 
     #[test]
@@ -624,6 +709,66 @@ mod tests {
         assert!(server.requests()[0]
             .to_ascii_lowercase()
             .contains("if-none-match: \"old\""));
+    }
+
+    #[test]
+    fn prefix_fetches_matches_from_the_first_page() {
+        let server = MockServer::start(vec![
+            MockResponse::ok(FIXTURE).with_header("etag", "\"page1\"")
+        ]);
+        let client = GitHubClient::with_base_url(server.url(), None).unwrap();
+
+        let fetched = client.fetch_release_prefix(&source(), "v2", None).unwrap();
+
+        assert_eq!(fetched.releases.len(), 2);
+        assert_eq!(fetched.etag.as_deref(), Some("\"page1\""));
+        let request = server.requests()[0].to_ascii_lowercase();
+        assert!(request.contains("per_page=100"), "{request}");
+        assert!(!request.contains("&page=1"), "{request}");
+    }
+
+    #[test]
+    fn prefix_scans_later_pages() {
+        let first_page =
+            r#"[{"tag_name":"other-v1","draft":false,"prerelease":false,"assets":[]}]"#;
+        let server = MockServer::start(vec![
+            MockResponse::ok(first_page).with_header("etag", "\"page1\""),
+            MockResponse::ok(FIXTURE),
+        ]);
+        let client = GitHubClient::with_base_url(server.url(), None).unwrap();
+
+        let fetched = client.fetch_release_prefix(&source(), "v2", None).unwrap();
+
+        assert_eq!(fetched.releases.len(), 2);
+        let requests = server.requests();
+        assert!(requests[1].to_ascii_lowercase().contains("&page=2"));
+    }
+
+    #[test]
+    fn prefix_not_modified_reuses_the_etag() {
+        let server = MockServer::start(vec![MockResponse::not_modified()]);
+        let client = GitHubClient::with_base_url(server.url(), None).unwrap();
+
+        let fetched = client
+            .fetch_release_prefix(&source(), "auth-v4", Some("\"page1\""))
+            .unwrap();
+
+        assert!(fetched.not_modified);
+        assert_eq!(fetched.etag.as_deref(), Some("\"page1\""));
+    }
+
+    #[test]
+    fn missing_prefix_reports_a_precise_error() {
+        let empty = r#"[{"tag_name":"other-v1","draft":false,"prerelease":false,"assets":[]}]"#;
+        let responses = (0..10).map(|_| MockResponse::ok(empty)).collect();
+        let server = MockServer::start(responses);
+        let client = GitHubClient::with_base_url(server.url(), None).unwrap();
+
+        let error = client
+            .fetch_release_prefix(&source(), "auth-v4", None)
+            .unwrap_err();
+
+        assert!(error.to_string().contains("auth-v4*"));
     }
 
     // -- minimal local HTTP server used by the tests above -----------------

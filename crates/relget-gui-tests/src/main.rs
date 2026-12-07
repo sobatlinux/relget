@@ -34,7 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let releases_cancel =
         releases_json(&base_url, &arch, full_size, &digest, "cancel", "/tool.rpm");
     let releases_fail = releases_json(&base_url, &arch, full_size, &digest, "fail", "/fail.rpm");
-    let tagged_release = tagged_release_json(&base_url, &arch, full_size, &digest, "auth-v4");
+    let tagged_release = tagged_page_json(&base_url, &arch, full_size, &digest);
     let prefix = full_bytes[..full_bytes.len().min(64 * 1024)].to_vec();
     let responses = vec![
         tagged_release.into_bytes(),
@@ -115,22 +115,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//Dialog//ListItem[contains(@name,'Release Tag')]")
         .click()
         .await?;
-    session.type_text("auth-v4").await?;
+    session.type_text("auth-v4*").await?;
     session
         .locate("//Button[@name='Track Only']")
         .pointer_click(PointerButton::Left)
         .await?;
     session
-        .locate("//ListItem[contains(@name,'owner/tagged#auth-v4')]")
+        .locate("//ListItem[contains(@name,'owner/tagged#auth-v4*')]")
         .with_timeout(Duration::from_secs(15))
         .wait_for_enabled()
         .await?;
     session
-        .locate("//ListItem[contains(@name,'owner/tagged#auth-v4')]")
+        .locate("//ListItem[contains(@name,'owner/tagged#auth-v4*')]")
         .click()
         .await?;
     session
-        .locate("//Label[@name='github:owner/tagged#auth-v4']")
+        .locate("//Label[@name='github:owner/tagged#auth-v4*']")
         .with_timeout(Duration::from_secs(10))
         .wait_for_present()
         .await?;
@@ -750,23 +750,23 @@ fn releases_json(
     )
 }
 
-fn tagged_release_json(base_url: &str, arch: &str, size: u64, digest: &str, tag: &str) -> String {
+fn tagged_page_json(base_url: &str, arch: &str, size: u64, digest: &str) -> String {
     format!(
-        r#"{{
-    "tag_name": "{tag}",
-    "name": "{tag}",
+        r#"[{{
+    "tag_name": "auth-v4.4.27",
+    "name": "auth-v4.4.27",
     "published_at": "2026-05-01T00:00:00Z",
     "draft": false,
     "prerelease": false,
     "assets": [
       {{
-        "name": "tool-{tag}-1.{arch}.rpm",
+        "name": "tool-auth-v4.4.27-1.{arch}.rpm",
         "browser_download_url": "{base_url}/tool.rpm",
         "size": {size},
         "digest": "sha256:{digest}"
       }}
     ]
-}}"#
+}}]"#
     )
 }
 

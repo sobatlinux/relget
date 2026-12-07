@@ -9,23 +9,48 @@ pub fn select_release<'a>(
     releases: &'a [Release],
     policy: &SelectionPolicy,
 ) -> Result<&'a Release> {
-    if let Some(tag) = policy.tag.as_deref() {
-        let release = releases
-            .iter()
-            .find(|release| release.tag == tag)
-            .ok_or_else(|| RelgetError::Resolution(format!("release tag `{tag}` was not found")))?;
+    if let Some(selector) = policy.tag.as_deref() {
+        let candidates: Vec<&Release> = match selector.strip_suffix('*') {
+            Some(prefix) => releases
+                .iter()
+                .filter(|release| release.tag.starts_with(prefix))
+                .collect(),
+            None => releases
+                .iter()
+                .filter(|release| release.tag == selector)
+                .collect(),
+        };
 
-        if !release.is_selectable() {
+        if candidates.is_empty() {
             return Err(RelgetError::Resolution(format!(
-                "release tag `{tag}` is a draft and cannot be selected"
+                "no release tag matches selector `{selector}`"
             )));
         }
-        if !policy.prereleases && release.prerelease {
+
+        let mut eligible: Vec<&Release> = candidates
+            .iter()
+            .copied()
+            .filter(|release| release.is_selectable())
+            .filter(|release| policy.prereleases || !release.prerelease)
+            .collect();
+
+        if eligible.is_empty() {
+            if candidates.iter().any(|release| !release.is_selectable()) {
+                return Err(RelgetError::Resolution(format!(
+                    "release tag selector `{selector}` matched only draft releases"
+                )));
+            }
             return Err(RelgetError::Resolution(format!(
-                "release tag `{tag}` is a prerelease; enable prereleases to use it"
+                "release tag selector `{selector}` matched only prereleases; enable prereleases to use it"
             )));
         }
-        return Ok(release);
+
+        eligible.sort_by(|left, right| {
+            published_at(right)
+                .cmp(published_at(left))
+                .then_with(|| right.tag.cmp(&left.tag))
+        });
+        return Ok(eligible[0]);
     }
 
     let mut candidates: Vec<&Release> = releases
@@ -111,6 +136,38 @@ mod tests {
 
         let selected = select_release(&releases, &policy).unwrap();
         assert_eq!(selected.tag, "v2.1.0");
+    }
+
+    #[test]
+    fn prefix_selects_the_newest_match() {
+        let releases = releases();
+        let policy = SelectionPolicy {
+            tag: Some("v2*".into()),
+            ..SelectionPolicy::default()
+        };
+
+        assert_eq!(select_release(&releases, &policy).unwrap().tag, "v2.1.0");
+
+        let policy = SelectionPolicy {
+            prereleases: true,
+            ..policy
+        };
+        assert_eq!(
+            select_release(&releases, &policy).unwrap().tag,
+            "v2.2.0-rc1"
+        );
+    }
+
+    #[test]
+    fn prefix_with_only_prereleases_requires_opt_in() {
+        let releases = releases();
+        let policy = SelectionPolicy {
+            tag: Some("v2.2*".into()),
+            ..SelectionPolicy::default()
+        };
+
+        let error = select_release(&releases, &policy).unwrap_err();
+        assert!(error.to_string().contains("prerelease"));
     }
 
     #[test]

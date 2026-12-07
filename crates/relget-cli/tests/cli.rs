@@ -207,6 +207,10 @@ fn tagged_apps_are_independent_and_untrackable() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("github:owner/repo#photos-v2"));
 
+    let output = run(env.command().args(["add", "owner/repo#auth-v4*"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("github:owner/repo#auth-v4*"));
+
     let output = run(env.command().args(["add", "github:owner/repo#auth-v4"]));
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("already tracked"));
@@ -217,13 +221,19 @@ fn tagged_apps_are_independent_and_untrackable() {
     assert!(text.contains("github:owner/repo#auth-v4"), "{text}");
     assert!(text.contains("github:owner/repo#photos-v1"), "{text}");
     assert!(text.contains("github:owner/repo#photos-v2"), "{text}");
+    assert!(text.contains("github:owner/repo#auth-v4*"), "{text}");
 
     let output = run(env.command().args(["untrack", "github:owner/repo#auth-v4"]));
     assert!(output.status.success(), "{}", stderr(&output));
 
     let output = run(env.command().args(["list"]));
     let text = stdout(&output);
-    assert!(!text.contains("github:owner/repo#auth-v4"), "{text}");
+    assert!(
+        !text
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("github:owner/repo#auth-v4")),
+        "{text}"
+    );
     assert!(text.contains("github:owner/repo#photos-v1"), "{text}");
 }
 
@@ -253,6 +263,32 @@ fn resolves_an_exact_release_tag() {
     assert_eq!(value["app"], "github:owner/repo#auth-v4");
     let asset = value["asset"]["name"].as_str().unwrap();
     assert!(asset.starts_with("tool-auth-v4-1."), "{asset}");
+}
+
+#[test]
+fn resolves_a_tag_prefix() {
+    if !supported_host() {
+        eprintln!("skipping: not a supported Fedora host");
+        return;
+    }
+
+    let env = TestEnv::new();
+    let server = MockServer::start_with(|url| vec![Response::ok(releases_fixture("v9.0.0", url))]);
+
+    let output = run(env.command().args(["add", "github:owner/repo#v9*"]));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("github:owner/repo#v9*"));
+
+    let output = run(env.command().env("RELGET_GITHUB_API", &server.url).args([
+        "resolve",
+        "github:owner/repo#v9*",
+        "--json",
+    ]));
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["release"]["tag"], "v9.0.0");
+    assert_eq!(value["app"], "github:owner/repo#v9*");
 }
 
 #[test]
