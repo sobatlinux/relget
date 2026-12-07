@@ -45,9 +45,11 @@ Build and run the native GUI:
 cargo run -p relget-gui
 ```
 
-The GUI uses the system polkit agent (`pkexec`) for install/remove. Desktop
-integration files are in `data/` (`org.sobatlinux.Relget.desktop`, icon,
-metainfo). Flatpak is not supported.
+The GUI uses the system polkit agent (`pkexec`) for install/remove. While the
+polkit agent prompts, the install dialog shows a waiting-for-authorization
+state. The prompt wording belongs to the system polkit agent, not relget.
+Desktop integration files are in `data/` (`org.sobatlinux.Relget.desktop`,
+icon, metainfo). Flatpak is not supported.
 
 The window is an adaptive master-detail layout: the application list and
 search live in the sidebar, and the selected application opens a detail page

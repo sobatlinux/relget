@@ -114,3 +114,22 @@ The system SHALL let the user stop tracking an application without uninstalling 
 #### Scenario: Tracked-only application
 - **WHEN** the user stops tracking an application that has no recorded package
 - **THEN** only the tracking entry is removed
+
+### Requirement: Explain system authorization waits
+The system SHALL show a waiting-for-authorization state while a privileged operation awaits the system polkit agent, and SHALL explain that the prompt is system-owned and that relget never handles the password. It SHALL NOT attempt to replace or customize the system prompt. When dnf output begins, the state SHALL switch to Installing or Removing. The removal dialog SHALL NOT show an empty package summary.
+
+#### Scenario: Install waits for authorization
+- **WHEN** the user confirms an install and the system is waiting for authorization
+- **THEN** the dialog shows "Waiting for system authorization…" with a password hint
+
+#### Scenario: Removal waits for authorization
+- **WHEN** the user confirms a removal and the system is waiting for authorization
+- **THEN** the dialog shows the same authorization hint and no empty Package group
+
+#### Scenario: Authorization completes
+- **WHEN** dnf starts producing output
+- **THEN** the step changes to Installing or Removing
+
+#### Scenario: System-owned prompt
+- **WHEN** the system polkit agent prompts for authentication
+- **THEN** relget leaves the system prompt unchanged and does not read or store the password

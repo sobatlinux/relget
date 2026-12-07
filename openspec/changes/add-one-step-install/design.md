@@ -93,6 +93,17 @@ Track Only needs a way out that is not "uninstall". The Manage group becomes:
 
 Alternatives: reuse Remove for tracked-only apps (confusing because it would change meaning based on package presence); add an "Untrack" item to the app menu (the detail Manage group is more discoverable).
 
+### Authorization wait state and the system-owned prompt
+
+`pkexec` authorizes the generic `org.freedesktop.policykit.exec` action. The polkit agent renders its own "Authentication is needed to run … as the super user" text; the caller cannot change it. Rather than replace `pkexec` with a privileged D-Bus helper (larger security surface, separate change), the GUI:
+
+- shows a centered **"Waiting for system authorization…"** step while dnf has not produced output;
+- shows a hint that a system authorization prompt may appear and that relget never sees the password;
+- switches to **Installing…** or **Removing…** on the first dnf output line;
+- hides the empty Package summary in the removal dialog.
+
+The system prompt itself remains untouched. A custom polkit action with a helper is the only way to change that wording, and is explicitly out of scope here.
+
 ### E2E flow
 
 The WayDriver test changes to exercise the new entry point:
