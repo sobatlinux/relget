@@ -9,7 +9,7 @@
 ## 2. Docs and integration
 
 - [x] 2.1 Update the README GUI description for the single-column sidebar summary and verify the documented behavior matches the UI.
-- [ ] 2.2 Run formatting, clippy, workspace tests, the E2E, `openspec validate "simplify-sidebar-rows" --strict`, then push and verify both CI jobs.
+- [x] 2.2 Run formatting, clippy, workspace tests, the E2E, `openspec validate "simplify-sidebar-rows" --strict`, then push and verify both CI jobs.
 
 ## Workflow follow-up
 
