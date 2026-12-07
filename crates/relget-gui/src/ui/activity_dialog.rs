@@ -42,6 +42,7 @@ pub struct ActivityDialog {
     preview_label: gtk::Label,
     log_row: adw::ExpanderRow,
     log_view: gtk::TextView,
+    details_group: adw::PreferencesGroup,
 }
 
 impl ActivityDialog {
@@ -139,7 +140,6 @@ impl ActivityDialog {
         progress_box.append(&progress);
 
         let progress_group = adw::PreferencesGroup::new();
-        progress_group.set_title("Progress");
         progress_group.add(&progress_box);
         page.add(&progress_group);
 
@@ -203,6 +203,7 @@ impl ActivityDialog {
         details_group.set_title("Details");
         details_group.add(&preview_row);
         details_group.add(&log_row);
+        details_group.set_visible(false);
         page.add(&details_group);
 
         let cancel = gtk::Button::with_label("Cancel");
@@ -266,6 +267,7 @@ impl ActivityDialog {
             preview_label,
             log_row,
             log_view,
+            details_group,
         });
 
         this.connect_handlers(app);
@@ -366,6 +368,7 @@ impl ActivityDialog {
         };
         self.preview_label.set_text(preview);
         self.preview_row.set_visible(true);
+        self.details_group.set_visible(true);
 
         self.install.set_visible(true);
         self.install.set_sensitive(true);
@@ -399,6 +402,7 @@ impl ActivityDialog {
 
     pub fn append_log(&self, line: &str) {
         self.log_row.set_visible(true);
+        self.details_group.set_visible(true);
         let buffer = self.log_view.buffer();
         let mut end = buffer.end_iter();
         buffer.insert(&mut end, line);
