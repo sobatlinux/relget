@@ -32,8 +32,14 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           mkdir -p dist
-          git archive --format=tar.gz --prefix="relget-${version}/" \
-            -o "dist/relget-${version}.tar.gz" HEAD
+          staging="dist/relget-${version}"
+          rm -rf "$staging"
+          mkdir -p "$staging"
+          tar --exclude=./dist --exclude=./target \
+            --exclude=./crates/relget-gui-tests/target --exclude=./.git \
+            -cf - . | tar -C "$staging" -xf -
+          tar -C dist -czf "dist/relget-${version}.tar.gz" "relget-${version}"
+          rm -rf "$staging"
           rpmbuild -ba packaging/relget.spec \
             --define "_sourcedir $PWD/dist" \
             --define "_rpmdir $PWD/dist" \
