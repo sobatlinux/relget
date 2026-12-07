@@ -23,8 +23,8 @@
 
 ## 5. Integration
 
-- [ ] 5.1 Run formatting, clippy, workspace tests, `openspec validate "improve-cli-output" --strict`, and the GUI E2E; verify all pass.
-- [ ] 5.2 Push and verify both CI jobs.
+- [x] 5.1 Run formatting, clippy, workspace tests, `openspec validate "improve-cli-output" --strict`, and the GUI E2E; verify all pass.
+- [x] 5.2 Push and verify both CI jobs.
 
 ## Workflow follow-up
 
