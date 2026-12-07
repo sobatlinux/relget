@@ -54,13 +54,15 @@ icon, metainfo). Flatpak is not supported.
 The window is an adaptive master-detail layout: the application list and
 search live in the sidebar, and the selected application opens a detail page
 with its status, source, package, upstream/installed/candidate versions, and
-last check. Install or Update is the primary action; Check for Updates, Copy
-Source, Stop Tracking, and Remove Application are in a Manage group on the
-detail page. Stop Tracking keeps the installed package; Remove Application
-uninstalls it and stops tracking. On narrow windows the detail page is pushed
-over the list with back navigation. Check warnings appear in a dismissible
-banner, and progress for downloads and `dnf5` runs is shown in a single install
-dialog with expandable transaction preview and log sections.
+last check. Sidebar rows use one text column: the source name on top and a
+`Status (version)` summary below, for example `Up to date (9.3.8)` or
+`Update available (9.4.0)`. Install or Update is the primary action; Check for
+Updates, Copy Source, Stop Tracking, and Remove Application are in a Manage
+group on the detail page. Stop Tracking keeps the installed package; Remove
+Application uninstalls it and stops tracking. On narrow windows the detail page
+is pushed over the list with back navigation. Check warnings appear in a
+dismissible banner, and progress for downloads and `dnf5` runs is shown in a
+single install dialog with expandable transaction preview and log sections.
 
 The `+` button opens **Install Application**. **Install** is the primary
 action: it adds the repository if needed and goes straight to the install plan,

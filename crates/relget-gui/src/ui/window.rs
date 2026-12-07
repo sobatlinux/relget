@@ -16,7 +16,7 @@ use relget_core::version::UpdateStatus;
 
 use crate::ui::activity_dialog::ActivityDialog;
 use crate::ui::events::{self, ProgressEvent, UiEvent};
-use crate::ui::format::{aggregate_warnings, filter_matches, status_class, status_label, value_or};
+use crate::ui::format::{aggregate_warnings, filter_matches, row_summary, status_label, value_or};
 use crate::ui::{add_dialog, menu, set_accessible_description, set_accessible_name};
 
 pub fn build_ui(app: &adw::Application) {
@@ -877,9 +877,12 @@ impl App {
 
         let mut rows = Vec::new();
         for snapshot in &snapshots {
-            let upstream = value_or(snapshot.app.upstream_version.as_deref(), "unknown");
-            let installed = value_or(snapshot.installed_version.as_deref(), "not installed");
-            let subtitle = format!("upstream {upstream} · installed {installed}");
+            let subtitle = row_summary(
+                snapshot.status,
+                snapshot.app.upstream_version.as_deref(),
+                snapshot.installed_version.as_deref(),
+                snapshot.app.candidate_evr.as_deref(),
+            );
 
             let row = adw::ActionRow::builder()
                 .title(snapshot.app.source.slug())
@@ -887,10 +890,6 @@ impl App {
                 .build();
             row.set_activatable(true);
             row.set_subtitle_lines(1);
-
-            let status = gtk::Label::new(Some(status_label(snapshot.status)));
-            status.add_css_class(status_class(snapshot.status));
-            row.add_suffix(&status);
 
             self.list.append(&row);
             set_accessible_name(&row, &snapshot.app.source.slug());

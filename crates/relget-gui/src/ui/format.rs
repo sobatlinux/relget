@@ -11,11 +11,31 @@ pub fn status_label(status: UpdateStatus) -> &'static str {
     }
 }
 
-pub fn status_class(status: UpdateStatus) -> &'static str {
+pub fn row_status_label(status: UpdateStatus) -> &'static str {
     match status {
-        UpdateStatus::UpToDate => "success",
-        UpdateStatus::UpdateAvailable => "warning",
-        UpdateStatus::NotInstalled | UpdateStatus::Unknown => "dim-label",
+        UpdateStatus::NotInstalled => "Not installed",
+        UpdateStatus::UpToDate => "Up to date",
+        UpdateStatus::UpdateAvailable => "Update available",
+        UpdateStatus::Unknown => "Unknown",
+    }
+}
+
+pub fn row_summary(
+    status: UpdateStatus,
+    upstream: Option<&str>,
+    installed: Option<&str>,
+    candidate: Option<&str>,
+) -> String {
+    let version = match status {
+        UpdateStatus::UpToDate => installed.or(upstream),
+        UpdateStatus::UpdateAvailable => upstream.or(candidate),
+        UpdateStatus::NotInstalled => candidate.or(upstream),
+        UpdateStatus::Unknown => upstream,
+    };
+
+    match version {
+        Some(version) => format!("{} ({version})", row_status_label(status)),
+        None => row_status_label(status).to_owned(),
     }
 }
 
@@ -103,6 +123,40 @@ mod tests {
             "update available"
         );
         assert_eq!(status_label(UpdateStatus::Unknown), "unknown");
+    }
+
+    #[test]
+    fn row_summaries_use_the_relevant_version() {
+        assert_eq!(
+            row_summary(UpdateStatus::UpToDate, Some("9.3.8"), Some("9.3.8"), None),
+            "Up to date (9.3.8)"
+        );
+        assert_eq!(
+            row_summary(
+                UpdateStatus::UpdateAvailable,
+                Some("9.4.0"),
+                Some("9.3.8"),
+                Some("9.4.0-1"),
+            ),
+            "Update available (9.4.0)"
+        );
+        assert_eq!(
+            row_summary(
+                UpdateStatus::NotInstalled,
+                Some("9.4.0"),
+                None,
+                Some("9.4.0-1"),
+            ),
+            "Not installed (9.4.0-1)"
+        );
+        assert_eq!(
+            row_summary(UpdateStatus::Unknown, Some("9.4.0"), None, None),
+            "Unknown (9.4.0)"
+        );
+        assert_eq!(
+            row_summary(UpdateStatus::Unknown, None, None, None),
+            "Unknown"
+        );
     }
 
     #[test]
