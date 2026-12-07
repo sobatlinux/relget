@@ -218,10 +218,10 @@ fn tagged_apps_are_independent_and_untrackable() {
     let output = run(env.command().args(["list"]));
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("github:owner/repo#auth-v4"), "{text}");
-    assert!(text.contains("github:owner/repo#photos-v1"), "{text}");
-    assert!(text.contains("github:owner/repo#photos-v2"), "{text}");
-    assert!(text.contains("github:owner/repo#auth-v4*"), "{text}");
+    assert!(text.contains("owner/repo#auth-v4"), "{text}");
+    assert!(text.contains("owner/repo#photos-v1"), "{text}");
+    assert!(text.contains("owner/repo#photos-v2"), "{text}");
+    assert!(text.contains("owner/repo#auth-v4*"), "{text}");
 
     let output = run(env.command().args(["untrack", "github:owner/repo#auth-v4"]));
     assert!(output.status.success(), "{}", stderr(&output));
@@ -231,10 +231,10 @@ fn tagged_apps_are_independent_and_untrackable() {
     assert!(
         !text
             .lines()
-            .any(|line| line.split_whitespace().next() == Some("github:owner/repo#auth-v4")),
+            .any(|line| line.split_whitespace().next() == Some("owner/repo#auth-v4")),
         "{text}"
     );
-    assert!(text.contains("github:owner/repo#photos-v1"), "{text}");
+    assert!(text.contains("owner/repo#photos-v1"), "{text}");
 }
 
 #[test]
@@ -302,7 +302,8 @@ fn add_list_and_untrack_round_trip() {
 
     let output = run(env.command().args(["add", "github:owner/repo"]));
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("tracked github:owner/repo"));
+    assert!(stdout(&output).contains("tracked"));
+    assert!(stdout(&output).contains("github:owner/repo"));
 
     let output = run(env.command().args(["add", "owner/repo"]));
     assert_eq!(output.status.code(), Some(2));
@@ -321,7 +322,7 @@ fn add_list_and_untrack_round_trip() {
 
     let output = run(env.command().args(["untrack", "owner/repo"]));
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("forgot"));
+    assert!(stdout(&output).contains("untracked"));
 
     let output = run(env.command().args(["list", "--json"]));
     let apps: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
@@ -584,7 +585,7 @@ fn upgrade_and_remove_round_trip_with_an_injected_dnf5() {
         .env("RELGET_DNF5_ESCALATE", "0")
         .args(["upgrade", "github:owner/repo", "--yes"]));
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("complete"), "{}", stdout(&output));
+    assert!(stdout(&output).contains("TRANSACTION"), "{}", stdout(&output));
 
     {
         let state = State::open(env.database()).unwrap();
@@ -599,7 +600,7 @@ fn upgrade_and_remove_round_trip_with_an_injected_dnf5() {
         .env("RELGET_DNF5_ESCALATE", "0")
         .args(["remove", "github:owner/repo", "--yes"]));
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("forgot"), "{}", stdout(&output));
+    assert!(stdout(&output).contains("removed"), "{}", stdout(&output));
 
     let state = State::open(env.database()).unwrap();
     assert!(state.get_app("github:owner/repo").unwrap().is_none());
@@ -626,7 +627,7 @@ fn install_success_tracks_the_new_source() {
         .env("RELGET_DNF5_ESCALATE", "0")
         .args(["install", "github:owner/repo", "--yes"]));
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("complete"), "{}", stdout(&output));
+    assert!(stdout(&output).contains("installed"), "{}", stdout(&output));
     assert!(
         stderr(&output).contains("download") || stderr(&output).contains("Transaction ID"),
         "expected progress on stderr: {}",

@@ -147,6 +147,31 @@ relget cache clean
 
 `list`, `resolve`, `check`, `install`, `upgrade`, `remove`, and `cache` support `--json`.
 
+Human output uses borderless, content-sized columns. `list`, `check`, and
+`upgrade` print a table with an uppercase header row:
+
+```text
+APPLICATION           STATUS      UPSTREAM      INSTALLED  CHECKED
+cli/cli               up to date  2.63.2        2.63.2-1   2026-12-07 02:03Z
+ente/ente#auth-v4*    up to date  auth-v4.4.27  4.4.27-1   2026-12-07 02:09Z
+```
+
+Single-result commands (`add`, `install`, `resolve`, `remove`, `untrack`, and
+`cache`) print an aligned `Label  Value` block instead:
+
+```text
+Application  ente/ente#auth-v4*
+Release      auth-v4.4.27 (2026-11-19T05:30:35Z)
+Asset        ente-auth-v4.4.27-x86_64.rpm
+URL          https://github.com/ente/ente/releases/download/auth-v4.4.27/ente-auth-v4.4.27-x86_64.rpm
+Size         26.4 MiB
+Digest       published
+```
+
+Status and action cells are colored only when stdout is a terminal. Piped or
+redirected output is plain, `NO_COLOR` disables color, and `--json` output is
+unchanged: one JSON document, with no tables or ANSI escapes.
+
 Selecting a different asset or allowing prereleases:
 
 ```sh

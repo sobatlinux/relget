@@ -15,6 +15,10 @@ use relget_core::progress::{NoProgress, Progress};
 use relget_core::source::github::parse_app_ref;
 use relget_core::version::UpdateStatus;
 
+mod output;
+
+use output::{color_enabled, short_timestamp, status_style, Cell, Fields, Style, Table};
+
 #[derive(Parser)]
 #[command(
     name = "relget",
@@ -186,11 +190,11 @@ fn cache_command(paths: &Paths, action: CacheAction) -> Result<()> {
     match action {
         CacheAction::List { json } => {
             let report = inspect_cache(&paths.rpm_cache_dir())?;
-            print_cache_report(&report, json, "cached")
+            print_cache_report(&report, json, "list")
         }
         CacheAction::Clean { json } => {
             let report = clean_cache(&paths.rpm_cache_dir())?;
-            print_cache_report(&report, json, "removed")
+            print_cache_report(&report, json, "clean")
         }
     }
 }
@@ -200,11 +204,11 @@ fn print_cache_report(report: &CacheReport, json: bool, label: &str) -> Result<(
         return print_json(report);
     }
 
-    println!(
-        "{label} {} files, {}",
-        report.files,
-        human_size(report.bytes)
-    );
+    let mut fields = Fields::new();
+    fields.field("Action", label);
+    fields.field("Files", report.files.to_string());
+    fields.field("Size", human_size(report.bytes));
+    print!("{}", fields.render(color_enabled()));
     Ok(())
 }
 
@@ -227,7 +231,10 @@ fn add(
     if as_json {
         print_json(&json!({ "id": app.id, "tracked": true }))
     } else {
-        println!("tracked {}", app.id);
+        let mut fields = Fields::new();
+        fields.field("Application", app.display_name());
+        fields.styled("Status", "tracked", Style::Green);
+        print!("{}", fields.render(color_enabled()));
         println!("next: relget resolve '{}'", app.id);
         println!("      relget install '{}'", app.id);
         Ok(())
@@ -245,46 +252,50 @@ struct AppView {
 }
 
 fn list(operations: &Operations, as_json: bool) -> Result<()> {
-    let views: Vec<AppView> = operations
-        .list()?
-        .into_iter()
-        .map(|snapshot| AppView {
-            id: snapshot.app.id.clone(),
-            source: snapshot.app.source.slug(),
-            upstream_version: snapshot.app.upstream_version.clone(),
-            installed_version: snapshot.installed_version,
-            last_checked_at: snapshot.app.last_checked_at.clone(),
-            status: status_label(snapshot.status).to_owned(),
-        })
-        .collect();
+    let snapshots = operations.list()?;
 
     if as_json {
+        let views: Vec<AppView> = snapshots
+            .into_iter()
+            .map(|snapshot| AppView {
+                id: snapshot.app.id.clone(),
+                source: snapshot.app.source.slug(),
+                upstream_version: snapshot.app.upstream_version.clone(),
+                installed_version: snapshot.installed_version,
+                last_checked_at: snapshot.app.last_checked_at.clone(),
+                status: status_label(snapshot.status).to_owned(),
+            })
+            .collect();
         return print_json(&views);
     }
 
-    if views.is_empty() {
+    if snapshots.is_empty() {
         println!("no tracked applications");
         return Ok(());
     }
 
-    for view in views {
-        let installed = view
-            .installed_version
-            .as_deref()
-            .unwrap_or(if view.status == "unknown" {
-                "unknown"
-            } else {
-                "not installed"
-            });
-        println!(
-            "{}  {}  upstream {}  installed {}  checked {}",
-            view.id,
-            view.status,
-            view.upstream_version.as_deref().unwrap_or("unknown"),
-            installed,
-            view.last_checked_at.as_deref().unwrap_or("never")
-        );
+    let mut table = Table::new(&["Application", "Status", "Upstream", "Installed", "Checked"]);
+    for snapshot in snapshots {
+        let installed = match snapshot.installed_version.as_deref() {
+            Some(version) => version,
+            None if snapshot.status == UpdateStatus::Unknown => "unknown",
+            None => "not installed",
+        };
+        table.row(vec![
+            Cell::new(snapshot.app.display_name()),
+            Cell::styled(status_label(snapshot.status), status_style(snapshot.status)),
+            Cell::new(
+                snapshot
+                    .app
+                    .upstream_version
+                    .as_deref()
+                    .unwrap_or("unknown"),
+            ),
+            Cell::new(installed),
+            Cell::new(short_timestamp(snapshot.app.last_checked_at.as_deref())),
+        ]);
     }
+    print!("{}", table.render(color_enabled()));
 
     Ok(())
 }
@@ -300,27 +311,32 @@ fn resolve(operations: &mut Operations, needle: &str, as_json: bool) -> Result<(
         }));
     }
 
-    println!("app:     {}", report.app.id);
-    println!(
-        "release: {} ({})",
-        report.release.tag,
-        report
-            .release
-            .published_at
-            .as_deref()
-            .unwrap_or("unknown date")
+    let mut fields = Fields::new();
+    fields.field("Application", report.app.display_name());
+    fields.field(
+        "Release",
+        format!(
+            "{} ({})",
+            report.release.tag,
+            report
+                .release
+                .published_at
+                .as_deref()
+                .unwrap_or("unknown date")
+        ),
     );
-    println!("asset:   {}", report.asset.name);
-    println!("url:     {}", report.asset.url);
-    println!("size:    {}", human_size(report.asset.size));
-    println!(
-        "digest:  {}",
+    fields.field("Asset", report.asset.name.clone());
+    fields.field("URL", report.asset.url.clone());
+    fields.field("Size", human_size(report.asset.size));
+    fields.field(
+        "Digest",
         if report.asset.digest.is_some() {
             "published"
         } else {
             "not published"
-        }
+        },
     );
+    print!("{}", fields.render(color_enabled()));
 
     Ok(())
 }
@@ -343,18 +359,22 @@ fn check(operations: &mut Operations, needle: Option<&str>, as_json: bool) -> Re
         return Ok(());
     }
 
+    let mut table = Table::new(&["Application", "Status", "Upstream", "Installed", "Asset"]);
     for result in results {
-        println!(
-            "{}  {}  upstream {}  installed {}",
-            result.id,
-            status_label(result.status),
-            result.upstream_version,
-            result
-                .installed_version
-                .as_deref()
-                .unwrap_or("not installed")
-        );
+        let installed = match result.installed_version.as_deref() {
+            Some(version) => version,
+            None if result.status == UpdateStatus::Unknown => "unknown",
+            None => "not installed",
+        };
+        table.row(vec![
+            Cell::new(display_name(&result.source, result.tag.as_deref())),
+            Cell::styled(status_label(result.status), status_style(result.status)),
+            Cell::new(result.upstream_version),
+            Cell::new(installed),
+            Cell::new(result.asset),
+        ]);
     }
+    print!("{}", table.render(color_enabled()));
 
     Ok(())
 }
@@ -384,11 +404,17 @@ fn upgrade(
 
     let mut progress = progress_for(as_json);
     let mut outcomes = Vec::new();
+    let mut rows = Vec::new();
     let mut failures = 0;
 
     for app in apps {
+        let display = app.display_name();
         match prepare_and_install(operations, &app, yes, &mut *progress, as_json) {
-            Ok(result) => outcomes.push(upgrade_outcome(&app.id, &result)),
+            Ok(result) => {
+                let outcome = upgrade_outcome(&app.id, &result);
+                rows.push((display, outcome.clone()));
+                outcomes.push(outcome);
+            }
             Err(error) => {
                 eprintln!("error: {}: {error}", app.id);
                 failures += 1;
@@ -398,6 +424,8 @@ fn upgrade(
 
     if as_json {
         print_json(&outcomes)?;
+    } else if !rows.is_empty() {
+        print_mutation_table(&rows);
     }
 
     if failures > 0 {
@@ -427,7 +455,7 @@ enum UpgradeResult {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct MutationOutcome {
     id: String,
     action: String,
@@ -505,12 +533,6 @@ fn prepare_and_install(
     }
 
     if prepared.plan.action == PlanAction::UpToDate {
-        if !quiet {
-            println!(
-                "{}: already up to date ({})",
-                app.id, prepared.plan.package.evr
-            );
-        }
         return Ok(UpgradeResult::UpToDate {
             package: prepared.plan.package.name,
             evr: prepared.plan.package.evr.to_string(),
@@ -537,12 +559,6 @@ fn prepare_and_install(
     }
 
     let outcome = operations.execute_install(&prepared, progress)?;
-    if !quiet {
-        println!(
-            "{}: {} {} complete",
-            app.id, outcome.action, outcome.package.evr
-        );
-    }
 
     Ok(UpgradeResult::Installed {
         action: outcome.action,
@@ -608,14 +624,19 @@ fn install(
         Ok(result) => {
             if created && matches!(&result, UpgradeResult::Skipped { .. }) {
                 operations.untrack(&app.id)?;
-                if !as_json {
-                    println!("not installed; removed tracking for {}", app.id);
-                }
             }
 
             if as_json {
                 print_json(&upgrade_outcome(&app.id, &result))
             } else {
+                let outcome = upgrade_outcome(&app.id, &result);
+                print!(
+                    "{}",
+                    mutation_fields(&app.display_name(), &outcome).render(color_enabled())
+                );
+                if created && matches!(&result, UpgradeResult::Skipped { .. }) {
+                    println!("not installed; removed tracking for {}", app.id);
+                }
                 Ok(())
             }
         }
@@ -649,35 +670,95 @@ fn remove(operations: &mut Operations, needle: &str, yes: bool, as_json: bool) -
         if as_json {
             return print_json(&json!({ "id": app.id, "action": "skipped" }));
         }
-        println!("skipped");
+        let mut fields = Fields::new();
+        fields.field("Application", app.display_name());
+        fields.styled("Action", "skipped", Style::Dim);
+        fields.field("Package", package);
+        print!("{}", fields.render(color_enabled()));
         return Ok(());
     }
 
     let mut progress = progress_for(as_json);
     let outcome = operations.remove(&app.id, &mut *progress)?;
 
+    let report = MutationOutcome {
+        id: app.id.clone(),
+        action: "removed".into(),
+        package: Some(package),
+        evr: app.installed_evr.clone(),
+        transaction_id: outcome.transaction_id,
+    };
+
     if as_json {
-        return print_json(&MutationOutcome {
-            id: app.id,
-            action: "removed".into(),
-            package: Some(package),
-            evr: app.installed_evr,
-            transaction_id: outcome.transaction_id,
-        });
+        return print_json(&report);
     }
 
-    println!(
-        "removed {package} (transaction {})",
-        outcome.transaction_id.as_deref().unwrap_or("unknown")
+    print!(
+        "{}",
+        mutation_fields(&app.display_name(), &report).render(color_enabled())
     );
-    println!("forgot {}", app.id);
     Ok(())
 }
 
 fn untrack(operations: &mut Operations, needle: &str) -> Result<()> {
     let app = operations.untrack(needle)?;
-    println!("forgot {} (package left installed)", app.id);
+    let mut fields = Fields::new();
+    fields.field("Application", app.display_name());
+    fields.styled("Action", "untracked", Style::Green);
+    fields.field("Package", "left installed");
+    print!("{}", fields.render(color_enabled()));
     Ok(())
+}
+
+fn display_name(source: &str, tag: Option<&str>) -> String {
+    match tag {
+        Some(tag) => format!("{source}#{tag}"),
+        None => source.to_owned(),
+    }
+}
+
+fn action_label(action: &str) -> &str {
+    match action {
+        "up_to_date" => "up to date",
+        other => other,
+    }
+}
+
+fn action_style(action: &str) -> Style {
+    match action {
+        "installed" | "upgraded" | "removed" | "up_to_date" => Style::Green,
+        _ => Style::Dim,
+    }
+}
+
+fn mutation_fields(display: &str, outcome: &MutationOutcome) -> Fields {
+    let mut fields = Fields::new();
+    fields.field("Application", display);
+    fields.styled(
+        "Action",
+        action_label(&outcome.action),
+        action_style(&outcome.action),
+    );
+    fields.field("Package", outcome.package.as_deref().unwrap_or("-"));
+    fields.field("Version", outcome.evr.as_deref().unwrap_or("-"));
+    if let Some(transaction) = outcome.transaction_id.as_deref() {
+        fields.field("Transaction", transaction);
+    }
+    fields
+}
+
+fn print_mutation_table(rows: &[(String, MutationOutcome)]) {
+    let mut table = Table::new(&["Application", "Action", "Package", "Version", "Transaction"]);
+    for (display, outcome) in rows {
+        table.row(vec![
+            Cell::new(display.clone()),
+            Cell::styled(action_label(&outcome.action), action_style(&outcome.action)),
+            Cell::new(outcome.package.as_deref().unwrap_or("-")),
+            Cell::new(outcome.evr.as_deref().unwrap_or("-")),
+            Cell::new(outcome.transaction_id.as_deref().unwrap_or("-")),
+        ]);
+    }
+    print!("{}", table.render(color_enabled()));
 }
 
 fn status_label(status: UpdateStatus) -> &'static str {

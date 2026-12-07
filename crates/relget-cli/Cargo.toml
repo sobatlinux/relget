@@ -16,6 +16,7 @@ relget-core = { path = "../relget-core" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+unicode-width = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
