@@ -7,11 +7,15 @@ Native libadwaita desktop frontend over the shared relget core for managing trac
 ## Requirements
 
 ### Requirement: Show tracked applications
-The system SHALL show every tracked application in a selectable list with its source and a single summary line containing its status and the version relevant to that status, and SHALL show an empty state when none are tracked. Selecting an application SHALL show its detail view with upstream and installed versions.
+The system SHALL show every tracked application in a selectable list with its source and tag when present, plus a single summary line containing its status and the version relevant to that status, and SHALL show an empty state when none are tracked. Selecting an application SHALL show its detail view with upstream and installed versions.
 
 #### Scenario: Populated list
 - **WHEN** the user opens the application with tracked apps
 - **THEN** each app appears with its source and a single status-and-version summary
+
+#### Scenario: Tagged app identity
+- **WHEN** an app is tracked with a release tag
+- **THEN** the list shows `owner/repo#tag` so it is distinct from other tags of the same repository
 
 #### Scenario: Up-to-date summary
 - **WHEN** an app is up to date
@@ -43,22 +47,30 @@ The system SHALL show every tracked application in a selectable list with its so
 
 
 ### Requirement: Add a source
-The system SHALL provide an Install Application dialog accepting a GitHub source, an optional asset override, and a prerelease option. Install SHALL be the primary and default action; Track Only SHALL be the secondary action. It SHALL report validation and duplicate errors inline and SHALL refresh the list after a successful add.
+The system SHALL provide an Install Application dialog accepting a GitHub source, an optional tag selector (exact, or a prefix ending in `*`), an optional asset override, and a prerelease option. Install SHALL be the primary and default action; Track Only SHALL be the secondary action. It SHALL report validation and duplicate errors inline and SHALL refresh the list after a successful add.
 
 #### Scenario: Valid source added
 - **WHEN** the user submits a valid GitHub source with Install or Track Only
 - **THEN** the app is added and the requested install or tracking action starts
+
+#### Scenario: Tagged source added
+- **WHEN** the user enters a release tag selector with the source
+- **THEN** the app is tracked as `owner/repo#selector` and uses the exact or newest matching release
 
 #### Scenario: Invalid source rejected
 - **WHEN** the user submits a malformed source
 - **THEN** the dialog shows a validation error and adds nothing
 
 #### Scenario: Duplicate rejected
-- **WHEN** the user submits a source that is already tracked with Track Only
+- **WHEN** the user submits a source and tag that are already tracked with Track Only
 - **THEN** the dialog reports that it is already tracked
 
+#### Scenario: Same source with another tag
+- **WHEN** the user submits a source that is tracked under a different tag
+- **THEN** the dialog adds a separate tagged application
+
 #### Scenario: Existing source reused for Install
-- **WHEN** the user submits a source that is already tracked with Install
+- **WHEN** the user submits a source and tag that are already tracked with Install
 - **THEN** the system uses the existing tracking instead of reporting a duplicate
 
 #### Scenario: Cancel add
@@ -159,11 +171,15 @@ The system SHALL use a two-pane master-detail layout when the window is wide eno
 
 
 ### Requirement: Show application details
-The system SHALL show for the selected application its source, package name, upstream version, installed version, candidate EVR, last-checked time, and status, and SHALL label missing values as unknown or not installed.
+The system SHALL show for the selected application its source, release tag when configured, package name, upstream version, installed version, candidate EVR, last-checked time, and status, and SHALL label missing values as unknown or not installed.
 
 #### Scenario: Fully detected application
 - **WHEN** source, package, versions, and last-check time are known
 - **THEN** the detail view shows each value
+
+#### Scenario: Tagged application details
+- **WHEN** the application has a tag selector
+- **THEN** the detail view shows that tag
 
 #### Scenario: Not installed
 - **WHEN** the candidate package is not installed
@@ -280,6 +296,10 @@ The add dialog SHALL offer Install as the primary action. Install SHALL add the 
 #### Scenario: New source installs directly
 - **WHEN** the user enters a new GitHub source and chooses Install
 - **THEN** the plan is prepared and shown without a separate check step
+
+#### Scenario: Tagged source installs directly
+- **WHEN** the user enters a source and release tag and chooses Install
+- **THEN** the plan is prepared from that tag selector without a separate check step
 
 #### Scenario: Existing tracked source
 - **WHEN** the user chooses Install for an already-tracked source
