@@ -10,7 +10,7 @@ use waydriver_capture_mutter::MutterCapture;
 use waydriver_compositor_mutter::MutterCompositor;
 use waydriver_input_mutter::MutterInput;
 
-const FAKE_DNF: &str = "#!/bin/sh\ncase \"$*\" in\n  *install*--assumeno*) echo 'Transaction Summary:'; echo ' Installing: 1 package'; exit 1 ;;\n  *remove*--assumeno*) echo 'Transaction Summary:'; echo ' Removing: 1 package'; exit 1 ;;\n  *install*) echo 'Transaction ID: 42'; exit 0 ;;\n  *remove*) echo 'Transaction ID: 43'; exit 0 ;;\n  *) exit 0 ;;\nesac\n";
+const FAKE_DNF: &str = "#!/bin/sh\ncase \"$*\" in\n  *install*--assumeno*) echo 'Transaction Summary:'; echo ' Installing: 1 package'; exit 1 ;;\n  *remove*--assumeno*) echo 'Transaction Summary:'; echo ' Removing: 1 package'; exit 1 ;;\n  *install*) sleep 2; echo 'Transaction ID: 42'; exit 0 ;;\n  *remove*) sleep 1; echo 'Transaction ID: 43'; exit 0 ;;\n  *) exit 0 ;;\nesac\n";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -285,8 +285,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_timeout(Duration::from_secs(15))
         .pointer_click(PointerButton::Left)
         .await?;
+    session
+        .locate("//Dialog//Label[contains(@name,'Waiting for system authorization')]")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await?;
     let executing_png = session.take_screenshot().await?;
     std::fs::write("/tmp/opencode/relget-executing.png", executing_png)?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let executing_second_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-executing-2.png", executing_second_png)?;
 
     let installed_toast = session
         .locate("//Label[contains(@name,'Installed ')]")
@@ -314,6 +322,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .locate("//AlertDialog//Button[@name='Remove']")
         .pointer_click(PointerButton::Left)
         .await?;
+    session
+        .locate("//Dialog//Label[contains(@name,'Waiting for system authorization')]")
+        .with_timeout(Duration::from_secs(10))
+        .wait_for_present()
+        .await?;
+    let removing_png = session.take_screenshot().await?;
+    std::fs::write("/tmp/opencode/relget-removing.png", removing_png)?;
     session
         .locate("//Label[@name='No applications tracked']")
         .with_timeout(Duration::from_secs(30))

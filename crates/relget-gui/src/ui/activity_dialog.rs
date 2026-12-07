@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use async_channel::Sender;
@@ -21,12 +21,15 @@ pub struct ActivityDialog {
     progress: gtk::ProgressBar,
     spinner: gtk::Spinner,
     step: gtk::Label,
+    authorization_hint: gtk::Label,
+    started: Cell<bool>,
     install: gtk::Button,
     cancel: gtk::Button,
     prepared: RefCell<Option<PreparedInstall>>,
     generation: u64,
     app_id: String,
     created_source: bool,
+    removing: bool,
     paths: Paths,
     sender: Sender<UiEvent>,
     action_row: adw::ActionRow,
@@ -61,6 +64,7 @@ impl ActivityDialog {
             true,
             app_id,
             created_source,
+            false,
             paths,
             sender,
             generation,
@@ -84,6 +88,7 @@ impl ActivityDialog {
             false,
             String::new(),
             false,
+            true,
             paths,
             sender,
             generation,
@@ -91,6 +96,9 @@ impl ActivityDialog {
         );
         this.install.set_visible(false);
         this.cancel.set_sensitive(false);
+        this.step.set_text("Waiting for system authorization…");
+        this.title.set_subtitle("Waiting for system authorization…");
+        this.authorization_hint.set_visible(true);
         this.dialog.present(Some(parent));
         this
     }
@@ -102,6 +110,7 @@ impl ActivityDialog {
         can_close: bool,
         app_id: String,
         created_source: bool,
+        removing: bool,
         paths: Paths,
         sender: Sender<UiEvent>,
         generation: u64,
@@ -125,6 +134,15 @@ impl ActivityDialog {
         step_box.append(&spinner);
         step_box.append(&step);
 
+        let authorization_hint = gtk::Label::new(Some(
+            "A system authorization prompt may appear. relget never sees your password.",
+        ));
+        authorization_hint.set_xalign(0.5);
+        authorization_hint.set_justify(gtk::Justification::Center);
+        authorization_hint.set_wrap(true);
+        authorization_hint.add_css_class("dim-label");
+        authorization_hint.set_visible(false);
+
         let progress = gtk::ProgressBar::new();
         progress.set_show_text(true);
         progress.set_text(Some("Working…"));
@@ -137,6 +155,7 @@ impl ActivityDialog {
         progress_box.set_margin_start(12);
         progress_box.set_margin_end(12);
         progress_box.append(&step_box);
+        progress_box.append(&authorization_hint);
         progress_box.append(&progress);
 
         let progress_group = adw::PreferencesGroup::new();
@@ -165,6 +184,7 @@ impl ActivityDialog {
         package_group.add(&checksum_row);
         package_group.add(&signature_row);
         package_group.add(&warnings_row);
+        package_group.set_visible(!removing);
         page.add(&package_group);
 
         let preview_label = gtk::Label::new(None);
@@ -246,12 +266,15 @@ impl ActivityDialog {
             progress,
             spinner,
             step,
+            authorization_hint,
+            started: Cell::new(false),
             install,
             cancel,
             prepared: RefCell::new(None),
             generation,
             app_id,
             created_source,
+            removing,
             paths,
             sender,
             action_row,
@@ -327,6 +350,7 @@ impl ActivityDialog {
         self.title
             .set_subtitle(&format!("{} {}", plan.package.name, plan.package.evr));
         self.step.set_text("Ready to install");
+        self.authorization_hint.set_visible(false);
         self.progress.set_visible(true);
         self.progress.set_fraction(1.0);
         self.progress.set_text(Some("100%"));
@@ -380,6 +404,7 @@ impl ActivityDialog {
     pub fn set_download(&self, downloaded: u64, total: Option<u64>) {
         self.spinner.stop();
         self.spinner.set_visible(false);
+        self.authorization_hint.set_visible(false);
         self.progress.set_visible(true);
         self.step.set_text("Downloading…");
 
@@ -401,6 +426,17 @@ impl ActivityDialog {
     }
 
     pub fn append_log(&self, line: &str) {
+        if !line.trim().is_empty() && !self.started.get() {
+            self.started.set(true);
+            let label = if self.removing {
+                "Removing…"
+            } else {
+                "Installing…"
+            };
+            self.step.set_text(label);
+            self.title.set_subtitle(label);
+            self.authorization_hint.set_visible(false);
+        }
         self.log_row.set_visible(true);
         self.details_group.set_visible(true);
         let buffer = self.log_view.buffer();
@@ -419,10 +455,12 @@ impl ActivityDialog {
         self.install.set_sensitive(false);
         self.install.set_visible(false);
         self.dialog.set_default_widget(None::<&gtk::Widget>);
+        self.started.set(false);
         self.spinner.start();
         self.spinner.set_visible(true);
-        self.step.set_text("Installing…");
-        self.title.set_subtitle("Installing…");
+        self.authorization_hint.set_visible(true);
+        self.step.set_text("Waiting for system authorization…");
+        self.title.set_subtitle("Waiting for system authorization…");
         self.progress.set_visible(false);
         self.progress.set_text(Some("Installing…"));
         self.log_row.set_expanded(true);

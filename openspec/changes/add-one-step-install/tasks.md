@@ -23,6 +23,7 @@
 - [x] 4.2 Update the README GUI section for Install/Track Only/Stop Tracking and verify the documented shortcuts and commands still match the UI.
 - [x] 4.4 Center the install step label and spinner above the progress bar so preparing, downloading, and ready states share the same horizontal alignment; verify with prepare/execute screenshots.
 - [x] 4.5 Remove the redundant "Progress" section title and hide the "Details" group until the transaction preview or log has content; verify the preparing and plan screenshots.
+- [x] 4.6 Hide the empty Package group in the removal dialog and show the same authorization wait hint for removals; verify the removing screenshot.
 - [x] 4.3 Run formatting, clippy, workspace tests, the E2E, `openspec validate "add-one-step-install" --strict`, and the real read-only check; verify all pass.
 
 ## 5. Integration
