@@ -27,7 +27,7 @@
 
 - [x] 5.1 Update the README for `#selector`, `--tag`, prefix matching, multiple selectors per repo, quoting, and the GUI field; verify the documented commands run.
 - [x] 5.2 Run formatting, clippy, workspace tests, the E2E, `openspec validate "add-release-tags" --strict`, and the real read-only check; verify all pass.
-- [ ] 5.3 Push and verify both CI jobs.
+- [x] 5.3 Push and verify both CI jobs.
 
 ## Workflow follow-up
 
